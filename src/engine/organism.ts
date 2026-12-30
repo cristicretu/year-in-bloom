@@ -8,6 +8,7 @@
  * until crowding settles. Nothing here is random: the same history always grows
  * the same shape.
  */
+import { slotOf, stepFor } from "../data/calendar";
 import type { Dataset } from "./types";
 import { languageOf, type Language } from "./languages";
 
@@ -159,6 +160,17 @@ export function grow(data: Dataset): Organism {
       dir = next;
     }
     dir.leaves.push(leaf);
+  }
+  // Files at the root are flowers, unless they are most of the repo. Then they are the crown, on boughs in order of arrival.
+  const loose = rootDir.leaves;
+  if (loose.length > leaves.length / 2) {
+    loose.sort((a, b) => a.born - b.born || (a.path < b.path ? -1 : 1));
+    const boughs = Math.min(loose.length, Math.ceil(1.3 * Math.sqrt(loose.length)));
+    for (let i = 0; i < boughs; i++) {
+      const own = loose.slice(Math.round((i * loose.length) / boughs), Math.round(((i + 1) * loose.length) / boughs));
+      rootDir.dirs.set(`/${i}`, { path: "", dirs: new Map(), leaves: own, count: own.length, born: own[0].born });
+    }
+    rootDir.leaves = [];
   }
 
   const limbs: Limb[] = [];
@@ -382,18 +394,22 @@ function thin(ids: number[], paths: string[], limit: number) {
   return out.sort((a, b) => a - b);
 }
 
-/** Playback seconds at 1x for every frame. Busy commits hold a little longer. */
+/** Playback seconds at 1x for every step. Busy days hold a little longer; quiet stretches pass, but quickly. */
 function schedule({ frames }: Dataset) {
   const n = frames.length;
   const frameTime = new Float64Array(n);
-  const weights = frames.map((f) => 0.45 + Math.min(1, Math.log1p(f.c.length) / 5));
+  const unit = stepFor(frames[0].t, frames[n - 1].t);
+  const weights = frames.map((f, i) => {
+    const quiet = i ? slotOf(f.t, frames[0].t, unit) - slotOf(frames[i - 1].t, frames[0].t, unit) - 1 : 0;
+    return 0.45 + Math.min(1, Math.log1p(f.c.length) / 5) + 0.3 * Math.min(8, Math.max(0, quiet));
+  });
   const seed = frames[0].c.length > 60 ? 4.2 : 1.6;
-  const total = clamp(9 + n * 0.11, 12, 34);
+  const total = clamp(9 + n * 0.17, 12, 38);
   const sum = weights.reduce((a, b) => a + b, 0) - weights[0] || 1;
   let t = 0;
   for (let i = 0; i < n; i++) {
     if (i === 1) t = seed;
-    else if (i > 1) t += (weights[i - 1] / sum) * total;
+    else if (i > 1) t += (weights[i] / sum) * total;
     frameTime[i] = t;
   }
   return { frameTime, tail: 2.4 };
@@ -819,6 +835,14 @@ export function flowAt(limb: Limb, t: number) {
 
 export function girthAt(o: Organism, limb: Limb, t: number) {
   return Math.max(0.36, o.girth * (flowAt(limb, t) / o.totalFlow) ** PIPE);
+}
+
+/** The calendar date at a moment of playback, running on through quiet stretches. */
+export function dateAt(o: Organism, t: number) {
+  const { frames } = o.data, i = frameAt(o, t), next = frames[i + 1];
+  if (!next) return frames[i].t;
+  const u = Math.max(0, Math.min(1, (t - o.frameTime[i]) / (o.frameTime[i + 1] - o.frameTime[i])));
+  return frames[i].t + (next.t - frames[i].t) * u;
 }
 
 export function frameAt(o: Organism, t: number) {

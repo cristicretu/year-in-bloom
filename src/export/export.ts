@@ -1,7 +1,8 @@
-import { frameAt, type Organism } from "../engine/organism";
+import { dateAt, frameAt, type Organism } from "../engine/organism";
 import { Sound } from "../engine/sound";
-import { voiceOf } from "../engine/voice";
+import { voicesOf } from "../engine/voice";
 import { homeCamera, Scene, type Camera } from "../engine/scene";
+import type { Place } from "../engine/place";
 import { themes, type Mode, type Theme } from "../engine/theme";
 import { formatCount, formatDate, formatRange, languageCounter, plural, topShares, type Share } from "../engine/summary";
 
@@ -59,16 +60,16 @@ function legend(ctx: Ctx, shares: Share[], theme: Theme, right: number, bottom: 
 }
 
 /** A separate scene at export size, so the one on screen is untouched. */
-function studio(o: Organism, mode: Mode, size: number) {
+function studio(o: Organism, place: Place, mode: Mode, size: number) {
   const canvas = document.createElement("canvas");
   const art = new Scene(canvas);
   art.setSize(size, size);
   art.setMode(mode);
-  art.show(o);
+  art.show(o, place);
   return { art, canvas };
 }
 
-export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise<HTMLCanvasElement> {
+export async function makePoster(o: Organism, place: Place, mode: Mode, view: Camera): Promise<HTMLCanvasElement> {
   await ready();
   const S = 2160;
   const M = 128;
@@ -76,7 +77,7 @@ export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = S;
   const ctx = canvas.getContext("2d", { alpha: false })!;
-  const { art, canvas: shot } = studio(o, mode, S);
+  const { art, canvas: shot } = studio(o, place, mode, S);
   // Same angle as on screen, but always the whole tree.
   art.aim(o.duration, { ...homeCamera(), yaw: view.yaw, pitch: view.pitch }, { top: 0.05, bottom: 0.2 });
   art.render(o.duration + 8, 8);
@@ -99,8 +100,8 @@ export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise
   return canvas;
 }
 
-export async function posterBlob(o: Organism, mode: Mode, view: Camera): Promise<Blob> {
-  const canvas = await makePoster(o, mode, view);
+export async function posterBlob(o: Organism, place: Place, mode: Mode, view: Camera): Promise<Blob> {
+  const canvas = await makePoster(o, place, mode, view);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("empty"))), "image/png"));
 }
 
@@ -110,7 +111,7 @@ export const videoFormat = () =>
 
 /** Replays the whole history into a 1080 square recording, in real time. */
 export async function recordVideo(
-  o: Organism, mode: Mode, view: Camera, loud: boolean, progress: (u: number) => void, signal: AbortSignal,
+  o: Organism, place: Place, mode: Mode, view: Camera, loud: boolean, progress: (u: number) => void, signal: AbortSignal,
 ): Promise<{ blob: Blob; ext: string }> {
   const type = videoFormat();
   if (!type) throw new Error("unsupported");
@@ -133,7 +134,7 @@ export async function recordVideo(
   let fading = false;
   let shares: Share[] = [];
   const sound = loud ? new Sound(true) : null;
-  const { art, canvas: shot } = studio(o, mode, S);
+  const { art, canvas: shot } = studio(o, place, mode, S);
   const paint = (t: number, seconds: number) => {
     art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 0.42 + (seconds / (length + hold)) * 0.6 }, { top: 0.04, bottom: 0.21 });
     art.render(t + Math.max(0, seconds - length), seconds + 8);
@@ -143,13 +144,13 @@ export async function recordVideo(
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
-    if (i !== heard) sound?.commit(...voiceOf(o, i));
+    if (i !== heard) for (const v of voicesOf(o, i)) sound?.commit(...v);
     heard = i;
     ctx.fillStyle = theme.ink;
     fit(ctx, data.repo, M, S - M - 68, 34, 600, 620);
     ctx.fillStyle = theme.soft;
-    fit(ctx, `Commit ${about}${formatCount(f.n)} / ${digits}`, M, S - M - 32, 24, 400, 620);
-    fit(ctx, formatDate(f.t), M, S - M, 24, 400, 620);
+    fit(ctx, formatDate(dateAt(o, t)), M, S - M - 32, 24, 400, 620);
+    fit(ctx, `Commit ${about}${formatCount(f.n)} / ${digits}`, M, S - M, 24, 400, 620);
     if (langsFrame < 0 || i - langsFrame > 3 || i === data.frames.length - 1) {
       shares = count(i);
       langsFrame = i;

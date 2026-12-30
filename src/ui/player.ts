@@ -1,5 +1,6 @@
 import { frameAt, type Organism } from "../engine/organism";
 import { homeCamera, Scene, type Camera, type Target } from "../engine/scene";
+import type { Place } from "../engine/place";
 import type { Mode } from "../engine/theme";
 
 export interface Hover { target: Target; x: number; y: number }
@@ -71,9 +72,16 @@ export class Player {
     this.dirty = true;
   }
 
-  show(o: Organism, autoplay: boolean) {
+  /** The same tree data, grown somewhere else, at the same moment. */
+  replant(place: Place) {
+    if (!this.organism) return;
     this.setFocus(null);
-    this.art.show(o);
+    this.art.show(this.organism, place);
+    this.dirty = true;
+  }
+  show(o: Organism, place: Place, autoplay: boolean) {
+    this.setFocus(null);
+    this.art.show(o, place);
     this.organism = o;
     this.cam = homeCamera();
     this.goal = homeCamera();
@@ -82,6 +90,8 @@ export class Player {
     this.setPlaying(autoplay);
     this.dirty = true;
   }
+  /** Draws and reports once more, even when nothing moves. */
+  refresh() { this.dirty = true; }
   setMode(m: Mode) { this.art.setMode(m); this.dirty = true; }
   get view(): Camera { return { ...this.cam, yaw: this.cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }; }
   setPlaying(on: boolean) {

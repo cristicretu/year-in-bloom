@@ -1,0 +1,130 @@
+/** Where a tree stands and how it carries itself. One seed decides everything here; none of it is data. */
+export function dice(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export const seedOf = (text: string) => {
+  let h = 2166136261;
+  for (const ch of text.toLowerCase()) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return h;
+};
+
+type Three = [number, number, number];
+export interface Season {
+  /** Meadow: dark, middle, light, then the sheen the wind raises. */
+  grass: [string, string, string, string];
+  bushes: string[];
+  blooms: string[];
+  /** Share of the usual wild flowers. */
+  flowers: number;
+  path: string;
+  /** The nearest and farthest mountain range. */
+  near: string; far: string;
+  /** What drifts through the air by day. */
+  drift: "pollen" | "petals" | "leaves" | "snow";
+  mote: string;
+  snow: number;
+  /** Blade height. */
+  tall: number;
+}
+export interface Hour {
+  sun: Three; lit: Three; shade: Three; air: string;
+  /** Sky from the horizon up. */
+  sky: [string, string, string, string];
+  /** Cloud shade, body, sunlit edge, and haze near the ground. */
+  cloud: [string, string, string, string];
+}
+
+export const SEASONS: Record<string, Season> = {
+  spring: {
+    grass: ["#5a9f4a", "#97cf5c", "#d6e680", "#f1f5a8"], bushes: ["#f2b0ca", "#f8d2de", "#7fb552", "#9cc75c", "#eaa0be"],
+    blooms: ["#fdfbf2", "#f9b7cf", "#f7d4e2", "#ffe066", "#c5b0f2"], flowers: 1.5, path: "#dcc393",
+    near: "#84bd97", far: "#b0d3ea", drift: "petals", mote: "#fbc7da", snow: 0, tall: 1,
+  },
+  summer: {
+    grass: ["#4f9440", "#8cc64c", "#c2d95f", "#e6ee8c"], bushes: ["#5fa04a", "#4f9150", "#79b14c", "#6aa65a", "#94bb4e"],
+    blooms: ["#fdfbf2", "#fdfbf2", "#ffd84f", "#f6a9c4", "#b9a5ef"], flowers: 1, path: "#d9bd86",
+    near: "#73b096", far: "#a5cfe6", drift: "pollen", mote: "#fffadb", snow: 0, tall: 1.1,
+  },
+  autumn: {
+    grass: ["#93903f", "#c4b04e", "#e6cb6a", "#f8e5a2"], bushes: ["#cf7f3c", "#dda244", "#b05c3c", "#98a04a", "#e0b657"],
+    blooms: ["#b592dd", "#8f7fd0", "#fdf3dc", "#e9824e"], flowers: 0.55, path: "#cfa877",
+    near: "#a9a676", far: "#b7c7dc", drift: "leaves", mote: "#dd8638", snow: 0, tall: 1.25,
+  },
+  winter: {
+    grass: ["#c3d4e6", "#e0eaf4", "#f5f9fc", "#ffffff"], bushes: ["#dfe9f0", "#6f9488", "#8fb0a6", "#eef4f8", "#5d8577"],
+    blooms: ["#ffffff", "#e8f0ff"], flowers: 0.15, path: "#c8bcae",
+    near: "#b9d0dd", far: "#cddcec", drift: "snow", mote: "#ffffff", snow: 1, tall: 0.55,
+  },
+};
+export const HOURS: Record<string, Hour> = {
+  noon: {
+    sun: [0.72, 0.66, 0.34], lit: [1.2, 1.12, 0.94], shade: [0.4, 0.5, 0.68], air: "#c4e4ee",
+    sky: ["#d3eef2", "#8fd0ee", "#3f97dd", "#2a72c4"], cloud: ["#9dbbe0", "#d9e5f4", "#fffbf2", "#d7ebf3"],
+  },
+  morning: {
+    sun: [-0.78, 0.5, 0.36], lit: [1.24, 1.08, 0.92], shade: [0.44, 0.48, 0.7], air: "#e4e3ea",
+    sky: ["#fdeadb", "#c7e2ee", "#79b8e3", "#4c90cf"], cloud: ["#a9b5dc", "#efdfe6", "#fff6ea", "#f6e6e2"],
+  },
+  golden: {
+    sun: [0.84, 0.4, 0.3], lit: [1.32, 1.06, 0.76], shade: [0.44, 0.46, 0.68], air: "#f0dfd6",
+    sky: ["#ffe6b8", "#f0d6cc", "#8dbbe6", "#5287cc"], cloud: ["#b3a8d2", "#f4dccf", "#fff3da", "#fbe2c8"],
+  },
+};
+
+export type LeafShape = "pointed" | "round" | "fan" | "maple" | "slender";
+export type Extra = "windmill" | "fence" | "stones" | "mushrooms" | "lamps" | "sheep" | "hay" | "swing";
+export interface Terrain { home: { x: number; z: number }; a: number; b: number; amp: number }
+export interface Place {
+  seed: number;
+  season: Season; hour: Hour;
+  ground: Terrain;
+  house: { wall: string; roof: string; door: string };
+  extras: Set<Extra>;
+  /** Shifts the mountains and clouds. */
+  sky: number;
+  bark: { dark: string; light: string; moss: string; bands: number };
+  tree: {
+    leaf: LeafShape;
+    /** Turns the whole branching order around the trunk. */
+    turn: number;
+    /** How wide forks open, how much limbs curl, how strongly they reach up. */
+    open: number; curl: number; rise: number;
+    bole: number; sway: number;
+    /** Preferred width against height. */
+    wide: number;
+  };
+}
+
+export function placeOf(seed: number): Place {
+  const roll = dice(seed), pick = <T,>(list: T[]) => list[Math.floor(roll() * list.length)], between = (a: number, b: number) => a + (b - a) * roll();
+  // Discarded draws keep neighbouring seeds apart.
+  roll(); roll();
+  const season = pick(["spring", "summer", "summer", "autumn", "winter"]);
+  const side = roll() < 0.5 ? -1 : 1;
+  const extras = new Set<Extra>(["swing"]);
+  const pool: Extra[] = season === "winter" ? ["windmill", "fence", "stones", "lamps", "lamps"] : ["windmill", "fence", "stones", "mushrooms", "lamps", "sheep", ...(season === "spring" ? [] : ["hay" as const])];
+  while (extras.size < (season === "winter" ? 4 : 5)) extras.add(pick(pool));
+  return {
+    seed, season: SEASONS[season], hour: HOURS[pick(["noon", "noon", "morning", "golden"])],
+    ground: { home: { x: side * between(1.1, 1.65), z: -between(2.1, 3) }, a: between(0, 6.3), b: between(0, 6.3), amp: between(0.75, 1.35) },
+    house: pick([
+      { wall: "#f4e6c8", roof: "#c4573a", door: "#5f7f58" }, { wall: "#f7efe0", roof: "#5b7fa6", door: "#c98a3c" }, { wall: "#efd9b4", roof: "#7d8f52", door: "#a4513b" },
+      { wall: "#f6e3da", roof: "#8a5a7c", door: "#4f7c86" }, { wall: "#fbf4e6", roof: "#d59a3e", door: "#4c6f9c" },
+    ]),
+    extras, sky: Math.floor(between(1, 400)),
+    bark: pick([
+      { dark: "#7a5238", light: "#b08358", moss: "#8a8f58", bands: 0 }, { dark: "#6b4a40", light: "#a87762", moss: "#7f8a55", bands: 0 },
+      { dark: "#6f675c", light: "#ada493", moss: "#8fa062", bands: 0 }, { dark: "#cfc4b2", light: "#f6f0e2", moss: "#b9b89c", bands: 1 }, { dark: "#7d3f34", light: "#c27a58", moss: "#8f8a52", bands: 0.35 },
+    ]),
+    tree: {
+      leaf: pick<LeafShape>(["pointed", "round", "fan", "maple", "slender"]), turn: between(0, 6.3), open: between(0.82, 1.22), curl: between(0.6, 1.7),
+      rise: between(0.35, 1.05), bole: between(0.34, 0.5), sway: between(-0.055, 0.055), wide: between(0.95, 1.45),
+    },
+  };
+}

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { load, presets } from "../data/load";
 import { LoadError } from "../data/github";
-import { grow, touchesAt, upto, type Organism } from "../engine/organism";
+import { placeOf, seedOf, type Place } from "../engine/place";
+import { dateAt, grow, touchesAt, upto, type Organism } from "../engine/organism";
 import { Sound } from "../engine/sound";
 import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, languageCounter, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
-import { voiceOf } from "../engine/voice";
+import { voicesOf } from "../engine/voice";
 import { Player, type Hover } from "./player";
 
 const TOKEN_KEY = "github-token";
@@ -23,6 +24,7 @@ export function App() {
   const fileCount = useRef<HTMLSpanElement>(null);
   const frameRef = useRef(-1);
   const organismRef = useRef<Organism | null>(null);
+  const place = useRef<Place>(placeOf(1));
 
   const [organism, setOrganism] = useState<Organism | null>(null);
   const [text, setText] = useState("");
@@ -88,12 +90,13 @@ export function App() {
       range.current.value = String(time);
       range.current.style.setProperty("--at", `${(time / o.duration) * 100}%`);
     }
+    const day = formatDate(dateAt(o, time));
+    if (date.current!.textContent !== day) date.current!.textContent = day;
     if (frame !== frameRef.current) {
-      if (playingRef.current) sound.current?.commit(...voiceOf(o, frame));
+      if (playingRef.current) for (const v of voicesOf(o, frame)) sound.current?.commit(...v);
       frameRef.current = frame;
       const total = (o.data.startsLate ? "~" : "") + formatCount(o.data.commits);
-      counter.current!.textContent = `${f.gap || o.data.startsLate ? "~" : ""}${formatCount(f.n).padStart(formatCount(o.data.commits).length, "0")} / ${total}`;
-      date.current!.textContent = formatDate(f.t);
+      counter.current!.textContent = `${f.gap || o.data.startsLate ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}`;
       fileCount.current!.textContent = plural(f.k, "file");
       range.current?.setAttribute("aria-valuetext", `Commit ${f.n} of ${o.data.commits}, ${formatDate(f.t)}`);
     }
@@ -123,6 +126,8 @@ export function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themes[mode].paper);
   }, [mode]);
   useEffect(() => { if (player.current) player.current.speed = speed; }, [speed]);
+  // A still page reports its position only once, which can come before the slider knows its new length.
+  useEffect(() => { player.current?.refresh(); }, [organism]);
 
   const open = useCallback(async (input: string, key: string) => {
     loading.current?.abort();
@@ -141,8 +146,13 @@ export function App() {
       setOrganism(o);
       setText(data.repo);
       setHover(null);
-      player.current!.show(o, !still());
       const url = new URL(location.href);
+      // Every repo has a place of its own. A shuffled one stays in the link.
+      const same = url.searchParams.get("repo")?.toLowerCase() === data.repo.toLowerCase();
+      const seed = same ? url.searchParams.get("place") : null;
+      if (!seed) url.searchParams.delete("place");
+      place.current = placeOf(seed ? Number(seed) >>> 0 : seedOf(data.repo));
+      player.current!.show(o, place.current, !still());
       url.searchParams.set("repo", data.repo);
       history.replaceState(null, "", url.toString().replace("%2F", "/"));
       document.title = `${data.repo} in bloom`;
@@ -191,11 +201,19 @@ export function App() {
   };
 
   const fileName = (ext: string) => `${organism!.data.repo.replace("/", "-")}-bloom.${ext}`;
+  const shuffle = () => {
+    const seed = Math.floor(Math.random() * 1e6) + 1;
+    place.current = placeOf(seed);
+    player.current!.replant(place.current);
+    const url = new URL(location.href);
+    url.searchParams.set("place", String(seed));
+    history.replaceState(null, "", url.toString().replace("%2F", "/"));
+  };
   const poster = async () => {
     setSaving(true);
     setError("");
     try {
-      save(await posterBlob(organism!, mode, player.current!.view), fileName("png"));
+      save(await posterBlob(organism!, place.current, mode, player.current!.view), fileName("png"));
     } catch {
       setError("The poster couldn't be saved. Try again.");
     } finally {
@@ -210,7 +228,7 @@ export function App() {
     setRecording(0);
     player.current!.resting = true;
     try {
-      const { blob, ext } = await recordVideo(organism!, mode, player.current!.view, loud, setRecording, control.signal);
+      const { blob, ext } = await recordVideo(organism!, place.current, mode, player.current!.view, loud, setRecording, control.signal);
       save(blob, fileName(ext));
     } catch {
       if (!control.signal.aborted) setError("The video couldn't be recorded. Try again, or save the poster.");
@@ -221,6 +239,7 @@ export function App() {
   };
 
   const { top, rest } = topShares(shares, 5);
+  const behind = organism?.data.stale && formatDate(organism.data.frames[organism.data.frames.length - 1].t) !== formatDate(Date.now() / 1000);
   const estimated = organism && Object.keys(organism.data.windows ?? {}).length > 0;
   const drawn = organism && organism.sampledFrom > organism.leaves.length;
 
@@ -261,6 +280,7 @@ export function App() {
             <>
               <button onClick={() => void poster()} disabled={!organism || saving}>Save poster</button>
               {videoFormat() && <button onClick={() => void video()} disabled={!organism}>Record video</button>}
+              <button onClick={shuffle} disabled={!organism}>Shuffle</button>
               <button onClick={toggleSound} aria-pressed={loud && heard}>{loud && heard ? "Sound off" : "Sound on"}</button>
               <button onClick={() => setMode(mode === "light" ? "dark" : "light")}>{mode === "light" ? "Night" : "Day"}</button>
             </>
@@ -276,8 +296,8 @@ export function App() {
       <footer data-ready={!!organism}>
         <div className="caption">
           <div className="now">
-            <p className="commit">Commit <span ref={counter} /></p>
             <p className="date"><span ref={date} /></p>
+            <p className="commit">Commit <span ref={counter} /></p>
             <p className="subject" key={subject.key}>{subject.text}</p>
           </div>
           <div className="legend">
@@ -308,10 +328,11 @@ export function App() {
           </div>
           <button className="reset" disabled={!away} onClick={() => player.current!.home()}>Reset view</button>
         </div>
-        {(estimated || drawn || organism?.data.cutAt || organism?.data.startsLate) && (
+        {(estimated || drawn || organism?.data.cutAt || organism?.data.startsLate || behind) && (
           <p className="note">
             {[
               estimated && `File dates are estimated from snapshots of the file tree.${token ? "" : " Add a token to read real diffs."}`,
+              behind && `Newer commits couldn't be read from GitHub, so this ends on ${formatDate(organism.data.frames[organism.data.frames.length - 1].t)}.`,
               organism?.data.startsLate && `GitHub couldn't return the oldest commits, so this starts on ${formatDate(organism.data.frames[0].t)}.`,
               organism?.data.cutAt && `GitHub cuts very large file trees short: this one ends at ${organism.data.cutAt.split("/").slice(0, 2).join("/")}.`,
               drawn && `Drawing ${formatCount(organism!.leaves.length)} of ${formatCount(organism!.sampledFrom)} files, counting deleted ones.`,
@@ -325,7 +346,7 @@ export function App() {
   );
 }
 
-/** Lines changed per commit, under the scrubber. */
+/** Lines changed per step, under the scrubber. */
 function Churn({ organism, mode }: { organism: Organism; mode: Mode }) {
   const d = useMemo(() => {
     const bins = new Float32Array(300);
@@ -363,6 +384,8 @@ function Details({ hover, organism, frame }: { hover: Hover; organism: Organism;
   const i = upto(leaf.touchFrames, frame);
   const last = data.frames[leaf.touchFrames[Math.max(0, i)]];
   const window = data.windows?.[leaf.file];
+  const at = leaf.touchFrames[Math.max(0, i)];
+  const alone = last.n - (data.frames[at - 1]?.n ?? 0) === 1;
   const gone = leaf.died >= 0 && leaf.died <= frame;
   const touches = touchesAt(leaf, frame);
   const from = data.moved[leaf.file];
@@ -376,7 +399,9 @@ function Details({ hover, organism, frame }: { hover: Hover; organism: Organism;
           : `, added ${formatDate(data.frames[leaf.born].t)}, changed in ${plural(touches, "commit")}`}
       </p>
       {from && <p>Moved from {from}</p>}
-      {!window && last.s && <p className="last">{gone ? "Deleted: " : ""}{last.s} <span>{last.sha.slice(0, 7)}</span></p>}
+      {/* A step can hold many commits; name one only when it is certainly the one. */}
+      {!window && !alone && touches > 1 && <p>{gone ? "Deleted" : "Last changed"} {formatDate(last.t)}</p>}
+      {!window && alone && last.s && <p className="last">{gone ? "Deleted: " : ""}{last.s} <span>{last.sha.slice(0, 7)}</span></p>}
     </aside>
   );
 }

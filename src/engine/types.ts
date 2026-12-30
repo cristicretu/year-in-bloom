@@ -3,7 +3,7 @@ export type ChangeKind = 0 | 1 | 2 | 3;
 export type Change = [file: number, kind: ChangeKind, added: number, deleted: number, commits?: number];
 
 export interface Frame {
-  /** 1-based ordinal of the newest commit in this frame. */
+  /** 1-based ordinal of the newest commit in this step. */
   n: number;
   sha: string;
   /** Unix seconds. */
@@ -20,6 +20,10 @@ export interface Dataset {
   repo: string;
   source: "git" | "github";
   commits: number;
+  /** Presets only: the full sha they were read at, to ask GitHub what came after. */
+  head?: string;
+  /** Presets only: true when newer commits exist but could not be read. */
+  stale?: boolean;
   files: string[];
   /** file index -> the path it was created under, when it has since moved */
   moved: Record<string, string>;

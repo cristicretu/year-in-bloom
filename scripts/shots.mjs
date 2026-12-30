@@ -56,6 +56,15 @@ const diri = async (mode) => {
   }
   await page.close();
 };
+// The same repo in shuffled places, one for each season.
+const places = async () => {
+  for (const [name, place] of [["spring", 38], ["summer", 24], ["autumn", 31], ["winter", 74]]) {
+    const page = await open(desk, `?repo=cristicretu/diri&place=${place}`);
+    await seek(page, 1);
+    await page.screenshot({ path: `${dir}/place-${name}.png` });
+    await page.close();
+  }
+};
 const remote = async () => {
   const page = await open(desk);
   let calls = 0;
@@ -105,7 +114,7 @@ const rate = async (repo) => {
 };
 await rate("cristicretu/diri");
 await rate("sveltejs/svelte");
-await Promise.all([diri("day"), diri("night"), remote(), phone()]);
+await Promise.all([diri("day"), diri("night"), places(), remote(), phone()]);
 await browser.close();
 await server.close();
 console.log(errors.length ? `console errors:\n${errors.join("\n")}` : "console errors: 0");

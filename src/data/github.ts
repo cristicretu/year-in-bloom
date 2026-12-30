@@ -156,6 +156,53 @@ export async function loadFromGitHub(repo: string, token: string, say: Say, sign
   return { ...assemble(name, total, commits, trees, diffs), startsLate };
 }
 
+/** Adds whatever was committed since a preset was made, in one request. Without an answer the preset plays as it is. */
+export async function catchUp(data: Dataset, token: string, signal: AbortSignal): Promise<Dataset> {
+  interface Since { total_commits: number; commits: { sha: string; commit: { message: string; committer: { date: string } | null } }[]; files?: Diff[] }
+  let since: Since;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${data.repo}/compare/${data.head}...HEAD`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+      headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    since = await res.json();
+  } catch {
+    signal.throwIfAborted();
+    return { ...data, stale: true };
+  }
+  if (!since.total_commits) return data;
+  // GitHub lists at most 300 files; a partial list would leave the tree wrong.
+  if (!since.files || since.files.length >= 300) return { ...data, stale: true };
+  const last = data.frames[data.frames.length - 1];
+  const files = [...data.files], moved = { ...data.moved }, c: Change[] = [];
+  const gone = new Set<number>();
+  for (const f of data.frames) for (const [id, kind] of f.c) if (kind === 2) gone.add(id); else if (kind === 1) gone.delete(id);
+  const live = new Map(files.flatMap((p, i) => (gone.has(i) ? [] : [[p, i] as const])));
+  let k = last.k;
+  for (const d of since.files) {
+    const id = live.get(d.previous_filename ?? d.filename);
+    if (d.status === "removed") {
+      if (id === undefined) continue;
+      c.push([id, 2, d.additions, d.deletions]);
+      k--;
+    } else if (id === undefined) {
+      files.push(d.filename);
+      c.push([files.length - 1, 1, d.additions, d.deletions]);
+      k++;
+    } else if (d.status === "renamed") {
+      moved[id] ??= files[id];
+      files[id] = d.filename;
+      c.push([id, 3, d.additions, d.deletions]);
+    } else c.push([id, 0, d.additions, d.deletions]);
+  }
+  const tip = since.commits[since.commits.length - 1];
+  const t = Math.max(last.t, Date.parse(tip.commit.committer?.date ?? "") / 1000 || 0);
+  const commits = data.commits + since.total_commits;
+  const s = tip.commit.message.split("\n")[0].slice(0, 140);
+  return { ...data, files, moved, commits, frames: [...data.frames, { n: commits, sha: tip.sha.slice(0, 9), t, s, k, c }] };
+}
+
 const STOP = new Set("the and for with from into that this add adds added fix fixes fixed update updates updated remove removed use uses merge pull request branch feat chore docs test tests src lib index main refactor bump version release not when new via all".split(" "));
 const words = (s: string) =>
   s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w));

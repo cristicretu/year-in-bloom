@@ -20,7 +20,8 @@ float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.28 + noise
 
 const COMMON = /* glsl */ `
 precision highp float; precision highp sampler2D;
-uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze;
+uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall;
+uniform vec3 uGrass[4]; uniform vec3 uPath;
 uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
 uniform mat4 viewMatrix, projectionMatrix, uShadowMat;
 uniform sampler2D uShadow;
@@ -51,15 +52,15 @@ vec3 tone(vec3 base, float lit, float drain) {
 }
 vec3 tone(vec3 base, float lit) { return tone(base, lit, 0.42); }
 /** Scenery thins out rather than standing between the viewer and the tree. */
-float aside(vec3 p) { return smoothstep(0.7, 1.0, distance(p, uEye) / length(uEye)); }
+float aside(vec3 p) { return smoothstep(0.98, 1.25, distance(p, uEye) / length(uEye)); }
 vec3 air(vec3 col, float z) { return mix(col, uAir, (1.0 - exp(-max(0.0, z - uHaze) / (uScale * 13.0))) * 0.92); }
 /** The lanterns warm whatever is near the tree at night. */
 vec3 warmth(vec3 base, vec3 w) { vec2 d = w.xz / uScale; return base * vec3(1.0, 0.5, 0.17) * uNight * 0.3 * exp(-dot(d, d) * 2.6); }
 vec3 meadow(vec2 p) {
   vec2 u = p / uScale;
   float a = fbm(u * 1.3 + 4.0), b = noise(u * 7.0), d = fbm(u * 0.35 - 2.0);
-  vec3 g = mix(${c("#4f9440")}, ${c("#8cc64c")}, smoothstep(0.25, 0.72, a));
-  g = mix(g, ${c("#c2d95f")}, smoothstep(0.52, 0.8, d) * 0.65);
+  vec3 g = mix(uGrass[0], uGrass[1], smoothstep(0.25, 0.72, a));
+  g = mix(g, uGrass[2], smoothstep(0.52, 0.8, d) * 0.65);
   return g * (0.9 + 0.2 * b);
 }
 float trodden(vec2 p) { return 1.0 - smoothstep(0.045, 0.075, path(p) + (noise(p / uScale * 22.0) - 0.5) * 0.035); }
@@ -69,7 +70,7 @@ export const LIMB_VERT = /* glsl */ `
 ${COMMON}
 uniform sampler2D uLimbs;
 in vec3 aCenter; in vec3 aSide; in vec4 aData; in float aRing; in vec3 aTan;
-out vec3 vN, vW; out float vGlow, vDead, vTurn, vFocus, vR;
+out vec3 vN, vW; out float vGlow, vDead, vTurn, vFocus, vR, vS;
 void main() {
   int id = int(aData.x);
   ivec2 at = ivec2(id % ${TEX}, (id / ${TEX}) * 4);
@@ -77,9 +78,9 @@ void main() {
   vec4 e = texelFetch(uLimbs, at + ivec2(0, 2), 0), far = texelFetch(uLimbs, at + ivec2(0, 3), 0);
   float s = aData.y, reach = a.x;
   float point = step(0.001, reach) * sqrt(clamp((reach - s + 0.02) / (a.w + 0.02), 0.0, 1.0)); // a.w: how much of the tip still tapers
-  float own = max(0.26, a.y * aData.z);
-  // Leave the parent at the parent's width, then settle to our own.
   float bole = 1.0 - step(0.5, float(id));
+  // Leave the parent at the parent's width, then settle to our own, which is never wider.
+  float own = max(0.26, min(a.y * aData.z, mix(e.x, 1e3, bole)));
   float r = mix(mix(min(e.x, own * 1.25), own, bole), own, smoothstep(0.0, max(4.0, e.x * 3.0), s)) * point * (1.0 - 0.45 * a.z);
   vFocus = step(0.001, e.y) * (1.0 - smoothstep(e.y, e.y + 1.0 + r, s));
   // Ribs: bark follows the vessels underneath.
@@ -89,7 +90,7 @@ void main() {
   if (bole > 0.5) { mid = vec3(aCenter.x, aCenter.y * (uLift + 2.0) / uBole - 1.0, aCenter.z); ribs *= 1.0 + 0.28 * exp(-aCenter.y / uBole * 7.0) * cos(aRing * 5.0); }
   vec3 w = mid + aSide * r * ribs;
   float slope = -deep * 5.0 * sin(turn * 0.5) * sign(cos(turn * 0.5));
-  vN = normalize(aSide * ribs - aTan * slope); vTurn = turn; vW = w; vDead = a.z; vR = r;
+  vN = normalize(aSide * ribs - aTan * slope); vTurn = turn; vW = w; vDead = a.z; vR = r; vS = s;
   float d = aData.w;
   // Light leaves the limb at the last fork the commit used.
   vec4 g = vec4(wave(p.x, d), wave(p.y, d), wave(p.z, d), wave(p.w, d)) * (1.0 - smoothstep(far, far + 1.0 + r, vec4(s)));
@@ -98,14 +99,29 @@ void main() {
 }`;
 export const LIMB_FRAG = /* glsl */ `
 ${COMMON}
-in vec3 vN, vW; in float vGlow, vDead, vTurn, vFocus, vR; out vec4 o;
+uniform vec3 uBark[3]; uniform float uBands;
+in vec3 vN, vW; in float vGlow, vDead, vTurn, vFocus, vR, vS; out vec4 o;
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vW);
   float big = smoothstep(0.6, 2.6, vR);
-  float seam = pow(1.0 - abs(cos(vTurn * 0.5)), 3.0) * big;
+  float seam = pow(1.0 - abs(cos(vTurn * 0.5)), 3.0) * big * (1.0 - 0.8 * uBands);
   float mottle = noise(vec2(vTurn * 1.7, vW.y * 0.35 + vW.x * 0.2));
-  vec3 base = mix(${c("#7a5238")}, ${c("#b08358")}, mottle) * (1.0 - 0.6 * seam);
-  base = mix(base, ${c("#8a8f58")}, smoothstep(0.6, 0.8, mottle) * big * 0.45);
+  vec3 base = mix(uBark[0], uBark[1], mottle) * (1.0 - 0.6 * seam);
+  // Long fissures, then a few knots where limbs were lost.
+  float grain = noise(vec2(vTurn * 1.6, vS * 0.11)) * 0.6 + noise(vec2(vTurn * 4.1, vS * 0.3)) * 0.4;
+  base *= 1.0 - (0.42 * smoothstep(0.52, 0.74, grain) - 0.12 * smoothstep(0.42, 0.25, grain)) * big * (1.0 - 0.75 * uBands);
+  vec2 cell = vec2(vTurn * 0.21, vS * 0.05), knot = fract(cell) - 0.5;
+  float ring = length(knot * vec2(1.0, 1.5)) * step(0.8, hash(floor(cell) + 5.0)) + step(hash(floor(cell) + 5.0), 0.8);
+  base *= 1.0 - smoothstep(0.34, 0.1, ring) * (0.4 + 0.2 * cos(ring * 70.0)) * big;
+  // Birch: dark dashes around a pale trunk.
+  float dash = smoothstep(0.66, 0.74, noise(vec2(vS * 0.55, vTurn * 0.34))) * smoothstep(0.3, 0.55, noise(vec2(vS * 0.07, vTurn * 0.2 + 9.0)));
+  base = mix(base, ${c("#4b4039")}, dash * uBands * smoothstep(0.3, 1.4, vR) * 0.85);
+  // Young wood is brown, whatever the trunk becomes.
+  base = mix(${c("#8a6242")} * (0.8 + 0.4 * mottle), base, smoothstep(0.45, 1.7, vR));
+  // Moss keeps to the shaded side and the foot.
+  float foot = exp(-max(0.0, vW.y - land(vW.xz)) / uScale * 9.0);
+  base = mix(base, uBark[2], smoothstep(0.55, 0.8, mottle + 0.22 * foot - 0.12 * dot(n, uSun)) * big * 0.55);
+  base = mix(base, vec3(0.9, 0.94, 1.0), uSnow * smoothstep(0.45, 0.8, n.y + 0.2 * (mottle - 0.5)) * smoothstep(0.25, 1.0, vR));
   base = mix(base, ${c("#8d8478")}, vDead * 0.7);
   float lit = smoothstep(0.38, 0.62, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW + n * 1.2);
   vec3 col = tone(base, lit) + warmth(base, vW);
@@ -171,7 +187,7 @@ void main() {
   p.x += (aRnd.z - 0.3) * uScale * 0.8 * down + sin(fall * 2.6 + aRnd.x * 6.0) * 2.2 * k * (1.0 - k) * 4.0;
   p.z += (aRnd.x - 0.5) * uScale * 0.8 * down;
   p.y = mix(p.y, land(p.xz) + uScale * 0.02 + aRnd.x * 0.3, down);
-  float size = R * (0.5 + 0.34 * aRnd.z) * g * (1.0 - 0.5 * down) * (1.0 - step(0.3, aRnd.y) * smoothstep(0.75, 1.0, k));
+  float size = R * (0.5 + 0.34 * aRnd.z) * g * (1.0 - 0.68 * down) * (1.0 - step(0.3, aRnd.y) * smoothstep(0.75, 1.0, k));
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   right = normalize(mix(right, vec3(1, 0, 0), down)); up = normalize(mix(up, vec3(0, 0.25, -1), down));
   float roll = aRnd.x * 6.2832 + blow * 0.7 + fall * (1.0 - k) * 3.0;
@@ -200,6 +216,8 @@ void main() {
   vec3 sun = mix(vC, vC * vec3(1.06, 1.12, 0.8) + vec3(0.08, 0.075, 0.02), 0.75);
   vec3 base = mix(deep, vC, smoothstep(0.26, 0.62, form));
   base = mix(base, sun, smoothstep(0.62, 0.86, form) * shadow);
+  base *= 0.84 + 0.27 * smoothstep(0.3, 0.9, t.r); // leaves stay apart, and keep their veins, in full sun
+  base = mix(base, vec3(0.88, 0.93, 1.0), uSnow * smoothstep(0.7, 0.98, n.y + (t.r - 0.6) * 0.3) * 0.62);
   vec3 col = tone(base, max(lit, 0.22), 0.24) + warmth(vC, vW) * 0.9;
   // Sun through the leaves, seen from the shaded side.
   col += vC * uLit * 0.3 * pow(max(0.0, dot(normalize(vW - uEye), uSun)), 3.0) * shadow;
@@ -253,7 +271,7 @@ ${COMMON}
 in vec3 vW, vN; out vec4 o;
 void main() {
   vec3 base = meadow(vW.xz) * 0.86;
-  base = mix(base, ${c("#d9bd86")} * (0.85 + 0.3 * noise(vW.xz / uScale * 30.0)), trodden(vW.xz));
+  base = mix(base, uPath * (0.85 + 0.3 * noise(vW.xz / uScale * 30.0)), trodden(vW.xz));
   float lit = smoothstep(0.3, 0.75, dot(normalize(vN), uSun)) * sunlit(vW) * (1.0 - 0.62 * clouds(vW.xz));
   o = vec4(air(tone(base, lit) + warmth(base, vW), distance(uEye, vW)), 1.0);
 }`;
@@ -262,13 +280,13 @@ export const GRASS_VERT = /* glsl */ `
 ${COMMON}
 in vec2 position; in vec3 iPos; in vec4 iRnd; out vec3 vCol;
 void main() {
-  float h = position.y, H = uScale * 0.043 * iRnd.y;
+  float h = position.y, H = uScale * 0.043 * iRnd.y * uTall;
   float g = gust(iPos.xz), a = iRnd.x * 6.2832;
   vec2 side = vec2(cos(a), sin(a));
   vec2 lean = (vec2(-side.y, side.x) * (iRnd.w - 0.4) * 0.7 + vec2(1.0, 0.4) * (g * 1.1 - 0.1) + 0.05 * sin(uClock * 3.0 + iRnd.z * 30.0)) * h * h * H;
   vec3 p = iPos + vec3(side.x * position.x * H * 0.085 + lean.x, h * H * (1.0 - 0.25 * g * h), side.y * position.x * H * 0.085 + lean.y);
   vec3 base = meadow(iPos.xz) * (0.72 + 0.52 * h) * (0.88 + 0.24 * iRnd.z);
-  base += ${c("#e6ee8c")} * smoothstep(0.55, 0.85, g) * h * 0.34;
+  base += uGrass[3] * smoothstep(0.55, 0.85, g) * h * 0.34;
   float lit = sunlit(iPos + vec3(0.0, H * 0.5, 0.0)) * (1.0 - 0.62 * clouds(iPos.xz)) * 0.92;
   vCol = air(tone(base, lit) + warmth(base, p) * (0.5 + 0.6 * h), distance(uEye, p));
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -305,14 +323,25 @@ void main() {
 
 export const HOUSE_VERT = /* glsl */ `
 ${COMMON}
-in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp;
-void main() { vW = position; vN = normal; vC = color; vLamp = aLamp; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
+uniform vec3 uHub; uniform float uFace;
+in vec3 position, normal, color; in float aLamp, aSpin; out vec3 vW, vN, vC; out float vLamp;
+void main() {
+  vW = position; vN = normal; vC = color; vLamp = aLamp;
+  if (aSpin > 0.5) {
+    // Sails turn in the plane they face.
+    vec3 across = vec3(cos(uFace), 0.0, -sin(uFace)), d = position - uHub; float a = uClock * 0.32, x = dot(d, across), out_ = dot(d, vec3(sin(uFace), 0.0, cos(uFace)));
+    vW = uHub + across * (x * cos(a) - d.y * sin(a)) + vec3(0.0, x * sin(a) + d.y * cos(a), 0.0) + vec3(sin(uFace), 0.0, cos(uFace)) * out_;
+  }
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
 export const HOUSE_FRAG = /* glsl */ `
 ${COMMON}
 in vec3 vW, vN, vC; in float vLamp; out vec4 o;
 void main() {
   vec3 base = vC * (0.9 + 0.2 * noise(vW.xy * 90.0 / uScale + vW.z * 40.0 / uScale));
-  vec3 col = tone(base, smoothstep(0.42, 0.6, dot(normalize(vN), uSun) * 0.5 + 0.5));
+  vec3 n = normalize(vN);
+  base = mix(base, vec3(0.9, 0.94, 1.0), uSnow * smoothstep(0.42, 0.62, n.y) * (1.0 - vLamp));
+  vec3 col = tone(base, smoothstep(0.42, 0.6, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW));
   col = air(col, distance(uEye, vW));
   col = mix(col, vec3(1.0, 0.6, 0.22) * mix(0.75, 1.9, uNight), vLamp * mix(0.45, 1.0, uNight));
   o = vec4(col, 1.0);
@@ -334,27 +363,73 @@ ${COMMON}
 in vec2 vP; in float vA; out vec4 o;
 void main() { float a = vA * smoothstep(1.0, 0.35, length(vP)); o = vec4(mix(vec3(0.92, 0.93, 0.95), vec3(0.1, 0.13, 0.22), uNight), a); }`;
 
-/** Pollen in the sun, fireflies after dark. */
+/** Pollen, petals, leaves or snow by day; fireflies after dark, unless it snows. */
 export const MOTE_VERT = /* glsl */ `
 ${COMMON}
-in vec2 position; in vec4 iRnd; out vec2 vP; out float vA;
+uniform float uDrift; in vec2 position; in vec4 iRnd; out vec2 vP; out float vA, vFly;
 void main() {
-  float a = iRnd.x * 6.2832, r = sqrt(iRnd.y) * 1.5, t = uClock * (0.12 + 0.1 * iRnd.z);
+  vFly = uNight * (1.0 - uSnow);
+  float falls = step(0.5, uDrift) * (1.0 - vFly);
+  float a = iRnd.x * 6.2832, r = sqrt(iRnd.y) * mix(1.5, 2.8, falls), t = uClock * (0.12 + 0.1 * iRnd.z);
   vec2 g = vec2(cos(a), sin(a)) * r + vec2(sin(t * 2.1 + iRnd.w * 9.0), cos(t * 1.7 + iRnd.z * 9.0)) * 0.14;
-  float y = 0.05 + iRnd.z * mix(1.3, 0.5, uNight) + 0.05 * sin(t * 5.0 + iRnd.x * 20.0);
+  float k = fract(iRnd.z * 7.0 + uClock * (0.035 + 0.03 * iRnd.w));
+  g += falls * vec2(k * 0.9 - 0.4, 0.1 * sin(k * 20.0 + iRnd.x * 9.0));
+  float y = mix(0.05 + iRnd.z * mix(1.3, 0.5, uNight) + 0.05 * sin(t * 5.0 + iRnd.x * 20.0), (1.0 - k) * 3.2, falls);
   vec3 p = vec3(g.x, 0.0, g.y) * uScale; p.y = land(p.xz) + y * uScale;
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  p += (right * position.x + up * position.y) * uScale * mix(0.0055, 0.017, uNight) * min(1.0, distance(p, uEye) / uScale);
-  vP = position; vA = mix(0.55, pow(0.5 + 0.5 * sin(uClock * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), uNight);
+  float turn = (uClock * (0.6 + iRnd.w) + iRnd.x * 6.0) * step(0.5, uDrift);
+  vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (position * vec2(1.0, mix(1.0, 0.35 + 0.35 * abs(sin(turn * 1.3)), step(1.5, uDrift) * falls)));
+  float size = mix(uDrift < 0.5 ? 0.0055 : uDrift < 1.5 ? 0.009 : 0.0165, 0.017, vFly) * (0.7 + 0.6 * iRnd.y);
+  p += (right * q.x + up * q.y) * uScale * size * smoothstep(0.9, 2.6, distance(p, uEye) / uScale);
+  vP = position; vA = mix(uDrift < 0.5 ? 0.55 : smoothstep(0.0, 0.08, k) * 0.95, pow(0.5 + 0.5 * sin(uClock * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), vFly);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 export const MOTE_FRAG = /* glsl */ `
 ${COMMON}
-in vec2 vP; in float vA; out vec4 o;
+uniform vec3 uMote; uniform float uDrift; in vec2 vP; in float vA, vFly; out vec4 o;
 void main() {
   float r = length(vP); if (r > 1.0) discard;
-  float day = smoothstep(1.0, 0.4, r) * 0.7, night = exp(-r * r * 26.0) * 3.0 + 0.26 * (1.0 - r) * (1.0 - r);
-  o = vec4(mix(vec3(1.0, 0.98, 0.86), vec3(1.0, 0.86, 0.3), uNight), mix(day, night, uNight) * vA);
+  float day = uDrift < 0.5 ? smoothstep(1.0, 0.4, r) * 0.7 : smoothstep(1.0, 0.8, r), night = exp(-r * r * 26.0) * 3.0 + 0.26 * (1.0 - r) * (1.0 - r);
+  o = vec4(mix(uMote * mix(1.0, 0.55, uNight), vec3(1.0, 0.86, 0.3), vFly), mix(day, night, vFly) * vA);
+}`;
+
+/** Roots that leave the foot of the trunk and dive into the hill. Sizes are in trunk widths. */
+export const ROOT_VERT = /* glsl */ `
+${COMMON}
+uniform float uFoot;
+in vec3 aCenter, aSide; in vec3 aData; out vec3 vN, vW; out float vGlow, vDead, vTurn, vFocus, vR, vS;
+void main() {
+  vec2 p = aCenter.xz * uFoot;
+  vR = aData.x * uFoot; vTurn = aData.y * 3.0; vS = aData.z * uFoot; vN = aSide; vGlow = 0.0; vDead = 0.0; vFocus = 0.0;
+  vW = vec3(p.x, land(p) + aCenter.y * uFoot, p.y) + aSide * vR;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+
+/** The swing hangs from a real limb, and appears once that limb has grown out. */
+export const SWING_VERT = /* glsl */ `
+${COMMON}
+uniform vec4 uSwing; in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp;
+void main() {
+  vec3 top = vec3(uSwing.x, uSwing.y + uLift, uSwing.z);
+  float seat = land(top.xz) + uScale * 0.1, drop = top.y - seat;
+  float on = smoothstep(0.0, 0.8, uTime - uSwing.w) * step(uScale * 0.25, drop), a = 0.11 * sin(uClock * 1.15) + 0.05 * (gust(top.xz) - 0.4), k = 1.0 - position.y;
+  vW = vec3(top.x, mix(seat, top.y, position.y), top.z) + vec3(position.x, 0.0, position.z) * uScale * 0.05 * on;
+  vW += vec3(0.35, 0.0, 1.0) * sin(a) * drop * k * on; vW.y += (1.0 - cos(a)) * drop * k + (1.0 - on) * drop * k;
+  vN = normal; vC = color; vLamp = 0.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+
+/** A few birds crossing far behind the tree, by day. */
+export const BIRD_VERT = /* glsl */ `
+${COMMON}
+in vec3 position; in vec4 iRnd; out vec3 vCol;
+void main() {
+  float flock = floor(iRnd.w * 2.0), k = fract(uClock * 0.011 + flock * 0.5);
+  float flap = sin(uClock * (7.0 + iRnd.z * 2.0) + iRnd.x * 6.0) * (0.55 + 0.45 * sin(uClock * 0.6 + iRnd.y * 9.0));
+  vec3 p = vec3(mix(-11.0, 11.0, k) + iRnd.x * 1.5, 3.1 + flock * 0.9 + iRnd.y * 0.7 + 0.25 * sin(k * 9.0 + iRnd.z), -9.0 + iRnd.z * 1.2) * uScale;
+  p += vec3(position.x, abs(position.z) * flap * 0.8, position.z) * uScale * 0.12 * (1.0 - uNight);
+  vCol = air(vec3(0.12, 0.15, 0.2), distance(uEye, p) * 0.6);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
 export const QUAD_VERT = /* glsl */ `in vec3 position; out vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -362,9 +437,9 @@ export const QUAD_VERT = /* glsl */ `in vec3 position; out vec2 vUv; void main()
 /** Cumulus, painted once into a panorama. Billows come from cells, so edges scallop like cauliflower. */
 export const CLOUD_FRAG = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 o;
-uniform float uNight, uLayer; uniform vec2 uSpan;
+uniform float uNight, uLayer, uSeed; uniform vec2 uSpan; uniform vec3 uCloud[4];
 ${NOISE}
-float wrap(vec2 p, float n) { p.x = mod(p.x, n); return hash(p + uLayer * 17.0); }
+float wrap(vec2 p, float n) { p.x = mod(p.x, n); return hash(p + uLayer * 17.0 + uSeed); }
 float rolling(vec2 p, float n) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wrap(i, n), wrap(i + vec2(1, 0), n), f.x), mix(wrap(i + vec2(0, 1), n), wrap(i + vec2(1, 1), n), f.x), f.y);
@@ -386,14 +461,14 @@ float body(vec2 uv, float fine) {
   if (uLayer < 0.5) {
     // Towers standing on the horizon, with open sky between.
     float tower = rolling(vec2(uv.x * 9.0, 3.0), 9.0) * 0.62 + rolling(vec2(uv.x * 26.0, 8.0), 26.0) * 0.38;
-    float top = 0.03 + 0.27 * smoothstep(0.36, 0.78, tower);
+    float top = 0.03 + 0.25 * smoothstep(0.42, 0.82, tower);
     return (top - el) * 4.4 + (p - 0.58) * 1.15;
   }
   // Loose clouds with flat undersides.
   float lane = floor(el / 0.15), y = fract(el / 0.15);
   float patchy = rolling(vec2(uv.x * 17.0, lane * 5.0 + 1.0), 17.0) * 0.7 + rolling(vec2(uv.x * 43.0, lane * 9.0 + 4.0), 43.0) * 0.3;
   float arch = 1.0 - abs(y - 0.3) / mix(0.2, 0.62, step(0.3, y));
-  return (patchy - 0.7) * 3.0 + arch * 0.7 - 0.5 + (p - 0.55) * 0.9 - smoothstep(0.9, 1.15, el) - (1.0 - smoothstep(0.16, 0.24, el));
+  return (patchy - 0.75) * 3.0 + arch * 0.7 - 0.5 + (p - 0.55) * 0.9 - smoothstep(0.9, 1.15, el) - (1.0 - smoothstep(0.16, 0.24, el));
 }
 void main() {
   vec2 uv = vec2(vUv.x, mix(uSpan.x, uSpan.y, vUv.y) / 6.2832);
@@ -404,9 +479,9 @@ void main() {
   float lit = dot(normalize(vec3(slope, 0.55)), normalize(vec3(0.6, 0.72, 0.35)));
   // Thin near the crown and thick below, so tops glow and undersides settle into blue.
   lit = lit * 0.75 + 0.42 * exp(-max(0.0, h) * 1.5) - 0.08;
-  vec3 shade = ${c("#9dbbe0")}, mid = ${c("#d9e5f4")}, sun = ${c("#fffbf2")};
+  vec3 shade = uCloud[0], mid = uCloud[1], sun = uCloud[2];
   vec3 day = mix(shade, mid, smoothstep(-0.15, 0.3, lit)); day = mix(day, sun, smoothstep(0.25, 0.6, lit));
-  day = mix(day, ${c("#d7ebf3")}, (1.0 - smoothstep(0.02, 0.14, el)) * 0.75);
+  day = mix(day, uCloud[3], (1.0 - smoothstep(0.02, 0.14, el)) * 0.75);
   vec3 dusk = mix(${c("#22305f")}, ${c("#3c4f88")}, smoothstep(-0.1, 0.35, lit)); dusk = mix(dusk, ${c("#8496cd")}, smoothstep(0.4, 0.8, lit) * 0.7);
   dusk = mix(dusk, ${c("#33497f")}, (1.0 - smoothstep(0.02, 0.14, el)) * 0.75);
   o = vec4(mix(day, dusk, uNight), a);
@@ -414,7 +489,7 @@ void main() {
 
 export const SKY_FRAG = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 o;
-uniform vec3 uRight, uUp, uAhead, uDisc, uAir; uniform float uNight, uClock; uniform vec2 uSpan; uniform sampler2D uBank, uLoose;
+uniform vec3 uRight, uUp, uAhead, uDisc, uAir; uniform float uNight, uClock, uSeed; uniform vec3 uSky[4]; uniform vec3 uNear, uFar; uniform vec2 uSpan; uniform sampler2D uBank, uLoose;
 ${NOISE}
 vec4 layer(sampler2D s, float az, float el, float drift) {
   float y = (el - uSpan.x) / (uSpan.y - uSpan.x);
@@ -428,7 +503,7 @@ void main() {
   vec3 r = normalize(uAhead + uRight * p.x + uUp * p.y);
   float el = asin(clamp(r.y, -1.0, 1.0)), az = atan(r.x, -r.z) + 3.14159;
   vec2 d = normalize(r.xz);
-  vec3 day = mix(${c("#d3eef2")}, ${c("#8fd0ee")}, smoothstep(0.0, 0.2, el)); day = mix(day, ${c("#3f97dd")}, smoothstep(0.12, 0.62, el)); day = mix(day, ${c("#2a72c4")}, smoothstep(0.55, 1.3, el));
+  vec3 day = mix(uSky[0], uSky[1], smoothstep(0.0, 0.2, el)); day = mix(day, uSky[2], smoothstep(0.12, 0.62, el)); day = mix(day, uSky[3], smoothstep(0.55, 1.3, el));
   vec3 night = mix(${c("#46639b")}, ${c("#22346b")}, smoothstep(0.0, 0.25, el)); night = mix(night, ${c("#101b42")}, smoothstep(0.15, 0.75, el));
   vec3 col = mix(day, night, uNight);
   float s = max(0.0, dot(r, uDisc)), moon = acos(clamp(s, 0.0, 1.0));
@@ -448,8 +523,8 @@ void main() {
   col = mix(col, loose.rgb, loose.a);
   // Three ranges, each paler with distance.
   for (int i = 0; i < 3; i++) {
-    float k = float(i), top = mix(0.078, 0.022, k / 2.0) * pow(ridge(d, 3.4 + k * 2.6, 4.0 + k * 9.0), 1.5) * mix(2.5, 2.9, k / 2.0);
-    vec3 far = mix(mix(${c("#a5cfe6")}, ${c("#73b096")}, k / 2.0), mix(${c("#33477d")}, ${c("#1d3358")}, k / 2.0), uNight);
+    float k = float(i), top = mix(0.078, 0.022, k / 2.0) * (0.7 + 0.75 * fract(uSeed * 0.37)) * pow(ridge(d, 3.4 + k * 2.6 + 2.0 * fract(uSeed * 0.61), 4.0 + k * 9.0 + uSeed), 1.5) * mix(2.5, 2.9, k / 2.0);
+    vec3 far = mix(mix(uFar, uNear, k / 2.0), mix(${c("#33477d")}, ${c("#1d3358")}, k / 2.0), uNight);
     far = mix(uAir, far, 0.45 + 0.55 * smoothstep(-0.02, top, el));
     far *= 0.95 + 0.1 * noise(vec2(az * 60.0, el * 90.0));
     col = mix(col, far, smoothstep(top + 0.0012, top - 0.0012, el));

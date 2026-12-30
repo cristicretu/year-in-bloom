@@ -31,7 +31,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
 /* Chrome floats over the canvas and only its controls catch the pointer. */
-header, footer { text-shadow: 0 0 12px color-mix(in srgb, var(--paper) 80%, transparent); position: absolute; left: 32px; right: 32px; pointer-events: none; isolation: isolate; }
+header, footer { text-shadow: 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent), 0 0 16px color-mix(in srgb, var(--paper) 85%, transparent); position: absolute; left: 32px; right: 32px; pointer-events: none; isolation: isolate; }
 header { top: 24px; display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
 footer { bottom: 20px; opacity: 0; transition: opacity 300ms ease; }
 footer[data-ready="true"] { opacity: 1; }
@@ -64,8 +64,8 @@ nav button[aria-current] { color: var(--ink); }
 
 .caption { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; margin-bottom: 14px; }
 .now { width: min(330px, 60%); }
-.commit { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-.date { color: var(--soft); }
+.date { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.commit { color: var(--soft); }
 /* Two lines are always reserved so the counter never jumps. */
 .subject { height: 2.9em; margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; animation: arrive 420ms ease both; }
 @keyframes arrive { from { opacity: 0; } }

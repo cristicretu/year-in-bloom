@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 // Turns the real git history of a local clone into a bloom dataset.
 //
-//   node scripts/extract-git.mjs <clone> <owner/name> <out.json> [--frames 700] [--ghosts 1500]
+//   node scripts/extract-git.mjs <clone> <owner/name> <out.json> [--ghosts 1500]
 //
 // Every number comes from `git log`. Only repo-relative paths, short hashes,
 // dates and subject lines are written; author emails and local paths are not.
-// Histories longer than --frames are folded into evenly sized runs of commits;
-// each run keeps its true ordinal, date and largest commit's subject.
+// Commits are folded into even steps of the calendar, a day or longer. Each step
+// keeps the ordinal and date of its newest commit and its largest commit's subject.
 import { execFileSync } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { slotOf, stepFor } from "../src/data/calendar.ts";
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => {
   const i = argv.indexOf(`--${name}`);
   return i < 0 ? fallback : Number(argv.splice(i, 2)[1]);
 };
-const maxFrames = flag("frames", 700);
 const maxGhosts = flag("ghosts", 1500);
 const [clone, repo, out] = argv;
 if (!clone || !repo || !out) {
-  console.error("usage: extract-git.mjs <clone> <owner/name> <out.json> [--frames n] [--ghosts n]");
+  console.error("usage: extract-git.mjs <clone> <owner/name> <out.json> [--ghosts n]");
   process.exit(1);
 }
 
@@ -140,11 +140,14 @@ const ghosts = files
 const kept = [...new Set([...live.values(), ...ghosts.map((g) => g.id)])].sort((a, b) => a - b);
 const remap = new Map(kept.map((id, i) => [id, i]));
 
-const run = Math.max(1, commits.length / maxFrames);
+// Topological order can step back in time; the clock should not.
+commits.forEach((c, i) => { if (i) c.t = Math.max(c.t, commits[i - 1].t); });
+const step = stepFor(commits[0].t, commits[last].t);
+const slot = (c) => slotOf(c.t, commits[0].t, step);
 const frames = [];
 for (let at = 0; at < commits.length; ) {
-  // The first commit always stands alone: it is the seed.
-  const end = at === 0 ? 1 : Math.min(commits.length, Math.max(at + 1, Math.round((frames.length + 1) * run)));
+  let end = at + 1;
+  while (end < commits.length && slot(commits[end]) === slot(commits[at])) end++;
   const slice = commits.slice(at, end);
   const merged = new Map();
   let lead = slice[slice.length - 1];
@@ -180,6 +183,7 @@ for (let at = 0; at < commits.length; ) {
 const dataset = {
   repo,
   source: "git",
+  head: git("rev-parse", "HEAD").trim(),
   commits: commits.length,
   authors: authors.size,
   files: kept.map((id) => files[id].path),
@@ -192,7 +196,7 @@ mkdirSync(dirname(out), { recursive: true });
 const json = JSON.stringify(dataset);
 writeFileSync(out, json);
 console.log(
-  `${repo}: ${commits.length} commits in ${frames.length} frames, ${live.size} files at HEAD, ` +
+  `${repo}: ${commits.length} commits in ${frames.length} steps of ${step < 1 ? `${step * 24} h` : `${step} d`}, ${live.size} files at HEAD, ` +
     `${kept.length - live.size}/${files.length - live.size} deleted files kept, ` +
     `${fixes} settled from merges, ${(json.length / 1024).toFixed(0)} KB`,
 );
