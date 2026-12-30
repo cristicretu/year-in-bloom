@@ -1,0 +1,160 @@
+import { frameAt, type Organism } from "../engine/organism";
+import { draw, frameView, themes, type Mode, type Theme } from "../engine/render";
+import { formatCount, formatDate, formatRange, languageCounter, plural, topShares, type Share } from "../engine/summary";
+
+const FONT = '"Hanken Grotesk Variable", "Helvetica Neue", Arial, sans-serif';
+type Ctx = CanvasRenderingContext2D;
+
+const ready = () => Promise.all([document.fonts.load(`600 40px ${FONT}`), document.fonts.load(`400 40px ${FONT}`)]);
+
+/** Draws text no wider than `max`, shrinking rather than cutting. */
+function fit(ctx: Ctx, text: string, x: number, y: number, size: number, weight: number, max: number) {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  const w = ctx.measureText(text).width;
+  if (w > max) ctx.font = `${weight} ${(size * max) / w}px ${FONT}`;
+  ctx.fillText(text, x, y);
+}
+
+/** Language swatches, right-aligned, stacked upward from `bottom`. */
+function legend(ctx: Ctx, shares: Share[], theme: Theme, right: number, bottom: number, size: number, limit: number) {
+  const { top, rest, total } = topShares(shares, limit);
+  const rows = top.map((s) => ({ name: s.lang.name, color: theme.pigment(s.lang), share: s.count / total }));
+  if (rest > 0) rows.push({ name: "Other", color: theme.soft, share: rest / total });
+  ctx.font = `400 ${size}px ${FONT}`;
+  const line = size * 1.62;
+  const numbers = ctx.measureText("100%").width;
+  const names = Math.max(...rows.map((r) => ctx.measureText(r.name).width));
+  rows.reverse().forEach((r, i) => {
+    const y = bottom - i * line;
+    ctx.textAlign = "right";
+    ctx.fillStyle = theme.soft;
+    ctx.fillText(r.share < 0.01 ? "<1%" : `${Math.round(r.share * 100)}%`, right, y);
+    ctx.textAlign = "left";
+    ctx.fillStyle = theme.ink;
+    const x = right - numbers - size * 0.7 - names;
+    ctx.fillText(r.name, x, y);
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.arc(x - size * 0.75, y - size * 0.34, size * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.textAlign = "left";
+}
+
+export async function makePoster(o: Organism, mode: Mode): Promise<HTMLCanvasElement> {
+  await ready();
+  const S = 2160;
+  const M = 128;
+  const theme = themes[mode];
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const area = { x: M, y: M, w: S - M * 2, h: S - M * 2 - 360 };
+  draw(ctx, o, {
+    view: frameView(o, o.duration, area), time: o.duration, theme, px: 2.2, width: S, height: S, pulses: false,
+  });
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const { data } = o;
+  const last = data.frames[data.frames.length - 1];
+  const [owner, name] = data.repo.split("/");
+  const bottom = S - M;
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = theme.soft;
+  fit(ctx, owner, M, bottom - 190, 42, 400, 1240);
+  ctx.fillStyle = theme.ink;
+  fit(ctx, name, M - 5, bottom - 82, 116, 600, 1240);
+  ctx.fillStyle = theme.soft;
+  fit(ctx, `${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
+  legend(ctx, languageCounter(data)(data.frames.length - 1), theme, S - M, bottom, 34, 5);
+  return canvas;
+}
+
+export async function posterBlob(o: Organism, mode: Mode): Promise<Blob> {
+  const canvas = await makePoster(o, mode);
+  return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("empty"))), "image/png"));
+}
+
+const FORMATS = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1.42E01F", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+export const videoFormat = () =>
+  typeof MediaRecorder === "undefined" ? undefined : FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
+
+/** Replays the whole history into a 1080 square recording, in real time. */
+export async function recordVideo(
+  o: Organism, mode: Mode, progress: (u: number) => void, signal: AbortSignal,
+): Promise<{ blob: Blob; ext: string }> {
+  const type = videoFormat();
+  if (!type) throw new Error("unsupported");
+  await ready();
+  const S = 1080;
+  const M = 56;
+  const theme = themes[mode];
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const { data } = o;
+  const count = languageCounter(data);
+  const digits = formatCount(data.commits);
+  const length = Math.min(22, Math.max(10, o.duration * 0.6));
+  const hold = 2;
+
+  let langsFrame = -1;
+  let shares: Share[] = [];
+  const paint = (t: number) => {
+    draw(ctx, o, {
+      view: frameView(o, t, { x: M, y: M, w: S - M * 2, h: S - M * 2 - 150 }),
+      time: t, theme, px: 1.35, width: S, height: S,
+    });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.textBaseline = "alphabetic";
+    const i = frameAt(o, t);
+    const f = data.frames[i];
+    ctx.fillStyle = theme.ink;
+    fit(ctx, data.repo, M, S - M - 68, 34, 600, 620);
+    ctx.fillStyle = theme.soft;
+    fit(ctx, `Commit ${formatCount(f.n)} / ${digits}`, M, S - M - 32, 24, 400, 620);
+    fit(ctx, formatDate(f.t), M, S - M, 24, 400, 620);
+    if (langsFrame < 0 || i - langsFrame > 3 || i === data.frames.length - 1) {
+      shares = count(i);
+      langsFrame = i;
+    }
+    if (shares.length) legend(ctx, shares, theme, S - M, S - M, 22, 3);
+  };
+
+  paint(0);
+  const stream = canvas.captureStream(60);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10_000_000 });
+  const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const stopped = new Promise<void>((ok, no) => {
+    rec.onstop = () => ok();
+    rec.onerror = () => no(new Error("recorder"));
+  });
+  rec.start(1000);
+  await new Promise<void>((done) => {
+    let clock = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      // Frames stop while the tab is hidden, so the clock must not run on.
+      clock += Math.min(0.1, Math.max(0, now - last) / 1000);
+      last = now;
+      if (signal.aborted || clock >= length + hold) return done();
+      paint(Math.min(1, clock / length) * o.duration);
+      progress(clock / (length + hold));
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  rec.stop();
+  await stopped;
+  stream.getTracks().forEach((t) => t.stop());
+  if (signal.aborted) throw new DOMException("cancelled", "AbortError");
+  return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
+}
+
+export function save(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+}

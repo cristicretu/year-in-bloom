@@ -1,0 +1,31 @@
+/** 0 edited, 1 created, 2 deleted, 3 renamed */
+export type ChangeKind = 0 | 1 | 2 | 3;
+export type Change = [file: number, kind: ChangeKind, added: number, deleted: number, commits?: number];
+
+export interface Frame {
+  /** 1-based ordinal of the newest commit in this frame. */
+  n: number;
+  sha: string;
+  /** Unix seconds. */
+  t: number;
+  s: string;
+  /** Files alive in the repo after this frame. */
+  k: number;
+  c: Change[];
+  /** True when the commit list was not fetched for this stretch. */
+  gap?: boolean;
+}
+
+export interface Dataset {
+  repo: string;
+  source: "git" | "github";
+  commits: number;
+  files: string[];
+  /** file index -> the path it was created under, when it has since moved */
+  moved: Record<string, string>;
+  frames: Frame[];
+  /** Snapshot-derived histories only: the unix window in which each file first appeared. */
+  windows?: Record<number, [number, number]>;
+  /** Last path GitHub returned, when it cut the file tree short. */
+  cutAt?: string;
+}
