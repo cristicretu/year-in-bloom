@@ -1,5 +1,5 @@
 :root {
-  --paper: #f6f5f1;
+  --paper: #f1efe9;
   --ink: #111110;
   --soft: #66645d;
   --line: #111110;
@@ -11,7 +11,7 @@
   -webkit-font-smoothing: antialiased;
 }
 :root[data-mode="dark"] {
-  --paper: #09090b;
+  --paper: #07090a;
   --ink: #e9e6dd;
   --soft: #99968d;
   --line: #e9e6dd;

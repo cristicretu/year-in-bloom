@@ -16,6 +16,8 @@
 import type { Change, Dataset, Frame } from "../engine/types";
 
 export class LoadError extends Error {}
+/** GitHub itself failed, repeatedly, on one request. */
+class ServerError extends LoadError {}
 
 interface Commit { n: number; sha: string; t: number; s: string }
 interface Blob { sha: string; size: number }
@@ -32,7 +34,7 @@ export function parseRepo(input: string): string | null {
 }
 
 export async function loadFromGitHub(repo: string, token: string, say: Say, signal: AbortSignal): Promise<Dataset> {
-  const get = async <T,>(path: string): Promise<{ body: T; link: string }> => {
+  const get = async <T,>(path: string, retries = 1): Promise<{ body: T; link: string }> => {
     let res: Response;
     try {
       res = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
@@ -44,6 +46,12 @@ export async function loadFromGitHub(repo: string, token: string, say: Say, sign
       throw new LoadError("Couldn't reach GitHub. Check your connection and try again.");
     }
     if (res.ok) return { body: (await res.json()) as T, link: res.headers.get("link") ?? "" };
+    // Deep commit pages on huge repos fail now and then, and work moments later.
+    if (res.status >= 500 && retries > 0) {
+      await new Promise((r) => setTimeout(r, 700));
+      signal.throwIfAborted();
+      return get<T>(path, retries - 1);
+    }
     if (res.status === 401) throw new LoadError("GitHub rejected that token. Check it, or clear it to continue without one.");
     if (res.status === 404) throw new LoadError(`No public repo at ${repo}. Check the spelling.`);
     if (res.status === 409) throw new LoadError(`${repo} has no commits yet.`);
@@ -55,7 +63,8 @@ export async function loadFromGitHub(repo: string, token: string, say: Say, sign
       }
       throw new LoadError("GitHub is refusing requests right now. Wait a minute and try again.");
     }
-    throw new LoadError(`GitHub returned an error (${res.status}). Try again in a moment.`);
+    const Kind = res.status >= 500 ? ServerError : LoadError;
+    throw new Kind(`GitHub returned an error (${res.status}). Try again in a moment.`);
   };
 
   interface RawCommit { sha: string; html_url: string; commit: { message: string; committer: { date: string } | null; author: { date: string } | null } }
@@ -88,10 +97,19 @@ export async function loadFromGitHub(repo: string, token: string, say: Say, sign
   say("Reading the file tree");
   const [headTree, ...rest] = await Promise.all([
     tree(newest[0].sha),
-    ...[...wanted].map(async (p) => ({ p, list: (await page(p)).body })),
+    ...[...wanted].map(async (p) => {
+      try {
+        return { p, list: (await page(p)).body };
+      } catch (e) {
+        // GitHub times out on very deep pages. The rest still tells the story.
+        if (e instanceof ServerError) return { p, list: [] as RawCommit[] };
+        throw e;
+      }
+    }),
   ]);
   const oldest = rest.find((r) => r.p === pages)?.list ?? newest;
-  const total = (pages - 1) * 100 + oldest.length;
+  const startsLate = oldest.length === 0;
+  const total = (pages - 1) * 100 + (startsLate ? 50 : oldest.length);
 
   const known = new Map<number, Commit>();
   for (const { p, list } of [{ p: 1, list: newest }, ...rest]) {
@@ -135,7 +153,7 @@ export async function loadFromGitHub(repo: string, token: string, say: Say, sign
       }
     }));
   }
-  return assemble(name, total, commits, trees, diffs);
+  return { ...assemble(name, total, commits, trees, diffs), startsLate };
 }
 
 const STOP = new Set("the and for with from into that this add adds added fix fixes fixed update updates updated remove removed use uses merge pull request branch feat chore docs test tests src lib index main refactor bump version release not when new via all".split(" "));

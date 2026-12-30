@@ -1,5 +1,6 @@
 import { frameAt, type Organism } from "../engine/organism";
-import { draw, frameView, themes, type Mode, type Theme } from "../engine/render";
+import { homeCamera, Sculpture, type Camera } from "../engine/sculpture";
+import { themes, type Mode, type Theme } from "../engine/theme";
 import { formatCount, formatDate, formatRange, languageCounter, plural, topShares, type Share } from "../engine/summary";
 
 const FONT = '"Hanken Grotesk Variable", "Helvetica Neue", Arial, sans-serif';
@@ -41,7 +42,17 @@ function legend(ctx: Ctx, shares: Share[], theme: Theme, right: number, bottom: 
   ctx.textAlign = "left";
 }
 
-export async function makePoster(o: Organism, mode: Mode): Promise<HTMLCanvasElement> {
+/** A separate sculpture at export size, so the one on screen is untouched. */
+function studio(o: Organism, mode: Mode, size: number) {
+  const canvas = document.createElement("canvas");
+  const art = new Sculpture(canvas);
+  art.setSize(size, size);
+  art.setMode(mode);
+  art.show(o);
+  return { art, canvas };
+}
+
+export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise<HTMLCanvasElement> {
   await ready();
   const S = 2160;
   const M = 128;
@@ -49,11 +60,13 @@ export async function makePoster(o: Organism, mode: Mode): Promise<HTMLCanvasEle
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = S;
   const ctx = canvas.getContext("2d", { alpha: false })!;
-  const area = { x: M, y: M, w: S - M * 2, h: S - M * 2 - 360 };
-  draw(ctx, o, {
-    view: frameView(o, o.duration, area), time: o.duration, theme, px: 2.2, width: S, height: S, pulses: false,
-  });
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const { art, canvas: shot } = studio(o, mode, S);
+  // Same angle as on screen, but always the whole specimen.
+  art.aim(o.duration, { ...homeCamera(), yaw: view.yaw, pitch: view.pitch }, { top: 0.05, bottom: 0.2 });
+  art.render(o.duration);
+  ctx.drawImage(shot, 0, 0);
+  art.dispose();
+  art.renderer.forceContextLoss(); // browsers allow only a few live contexts
   const { data } = o;
   const last = data.frames[data.frames.length - 1];
   const [owner, name] = data.repo.split("/");
@@ -64,13 +77,13 @@ export async function makePoster(o: Organism, mode: Mode): Promise<HTMLCanvasEle
   ctx.fillStyle = theme.ink;
   fit(ctx, name, M - 5, bottom - 82, 116, 600, 1240);
   ctx.fillStyle = theme.soft;
-  fit(ctx, `${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
+  fit(ctx, `${data.startsLate ? "About " : ""}${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
   legend(ctx, languageCounter(data)(data.frames.length - 1), theme, S - M, bottom, 34, 5);
   return canvas;
 }
 
-export async function posterBlob(o: Organism, mode: Mode): Promise<Blob> {
-  const canvas = await makePoster(o, mode);
+export async function posterBlob(o: Organism, mode: Mode, view: Camera): Promise<Blob> {
+  const canvas = await makePoster(o, mode, view);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("empty"))), "image/png"));
 }
 
@@ -80,7 +93,7 @@ export const videoFormat = () =>
 
 /** Replays the whole history into a 1080 square recording, in real time. */
 export async function recordVideo(
-  o: Organism, mode: Mode, progress: (u: number) => void, signal: AbortSignal,
+  o: Organism, mode: Mode, view: Camera, progress: (u: number) => void, signal: AbortSignal,
 ): Promise<{ blob: Blob; ext: string }> {
   const type = videoFormat();
   if (!type) throw new Error("unsupported");
@@ -93,25 +106,25 @@ export async function recordVideo(
   const ctx = canvas.getContext("2d", { alpha: false })!;
   const { data } = o;
   const count = languageCounter(data);
-  const digits = formatCount(data.commits);
+  const about = data.startsLate ? "~" : "";
+  const digits = about + formatCount(data.commits);
   const length = Math.min(22, Math.max(10, o.duration * 0.6));
-  const hold = 2;
+  const hold = 3;
 
   let langsFrame = -1;
   let shares: Share[] = [];
-  const paint = (t: number) => {
-    draw(ctx, o, {
-      view: frameView(o, t, { x: M, y: M, w: S - M * 2, h: S - M * 2 - 150 }),
-      time: t, theme, px: 1.35, width: S, height: S,
-    });
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const { art, canvas: shot } = studio(o, mode, S);
+  const paint = (t: number, seconds: number) => {
+    art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 2.4 + (seconds / (length + hold)) * 2.4 }, { top: 0.04, bottom: 0.21 });
+    art.render(t);
+    ctx.drawImage(shot, 0, 0);
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
     ctx.fillStyle = theme.ink;
     fit(ctx, data.repo, M, S - M - 68, 34, 600, 620);
     ctx.fillStyle = theme.soft;
-    fit(ctx, `Commit ${formatCount(f.n)} / ${digits}`, M, S - M - 32, 24, 400, 620);
+    fit(ctx, `Commit ${about}${formatCount(f.n)} / ${digits}`, M, S - M - 32, 24, 400, 620);
     fit(ctx, formatDate(f.t), M, S - M, 24, 400, 620);
     if (langsFrame < 0 || i - langsFrame > 3 || i === data.frames.length - 1) {
       shares = count(i);
@@ -120,7 +133,7 @@ export async function recordVideo(
     if (shares.length) legend(ctx, shares, theme, S - M, S - M, 22, 3);
   };
 
-  paint(0);
+  paint(0, 0);
   const stream = canvas.captureStream(60);
   const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10_000_000 });
   const chunks: Blob[] = [];
@@ -138,7 +151,7 @@ export async function recordVideo(
       clock += Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
       if (signal.aborted || clock >= length + hold) return done();
-      paint(Math.min(1, clock / length) * o.duration);
+      paint(Math.min(1, clock / length) * o.duration, clock);
       progress(clock / (length + hold));
       requestAnimationFrame(step);
     };
@@ -146,6 +159,8 @@ export async function recordVideo(
   });
   rec.stop();
   await stopped;
+  art.dispose();
+  art.renderer.forceContextLoss(); // browsers allow only a few live contexts
   stream.getTracks().forEach((t) => t.stop());
   if (signal.aborted) throw new DOMException("cancelled", "AbortError");
   return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };

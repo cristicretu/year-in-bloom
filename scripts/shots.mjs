@@ -40,6 +40,7 @@ const seek = async (page, share) => {
       })();
     }, share);
   }
+  await page.evaluate(() => document.activeElement?.blur());
   await page.waitForTimeout(500);
   return page.textContent(".commit");
 };
@@ -47,7 +48,7 @@ const desk = { width: 1440, height: 900 };
 
 const diri = async (mode) => {
   const page = await open(desk);
-  if (mode === "dark") await page.getByRole("button", { name: "Dark" }).click();
+  if (mode === "light") await page.getByRole("button", { name: "Light" }).click();
   for (const share of [0.25, 0.65, 1]) {
     const at = await seek(page, share);
     await page.screenshot({ path: `${dir}/diri-${mode}-${share * 100}.png` });
@@ -65,6 +66,11 @@ const remote = async () => {
   await page.waitForFunction((r) => document.title.toLowerCase().startsWith(r.toLowerCase()) || document.querySelector(".status.error"), live, { timeout: 40000 });
   const fault = await page.locator(".status.error").textContent({ timeout: 200 }).catch(() => null);
   console.log(`live ${live}: ${fault ?? "loaded"} in ${Date.now() - t} ms, ${calls} API calls`);
+  // A failed load leaves the previous specimen up, which must not be saved under this repo's name.
+  if (fault) {
+    process.exitCode = 1;
+    return page.close();
+  }
   const slug = live.replace("/", "-");
   for (const share of [0.4, 1]) {
     console.log(`  ${share * 100}%: ${await seek(page, share)}`);

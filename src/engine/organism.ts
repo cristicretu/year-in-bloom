@@ -74,6 +74,8 @@ export interface Limb {
   /** Running churn at each touched frame time. */
   flowT: number[];
   flowW: number[];
+  /** How far along the limb that frame's changes reached. */
+  flowS: number[];
   deathTime: number;
   born: number;
 }
@@ -165,7 +167,7 @@ export function grow(data: Dataset): Organism {
       id: limbs.length, path, twig, parent, depth: parent ? parent.depth + 1 : 0,
       buds: [], slots: [], slot: 0, side: 1, phi: 0, phi0: 0, bend: 0, length: 0, weight: 0, leafCount: 0,
       deflect: new Float32Array(0), x: new Float32Array(0), y: new Float32Array(0), a: new Float32Array(0),
-      taper: new Float32Array(0), reachT: [], reachS: [], start: 0, flowT: [], flowW: [], deathTime: Infinity, born: birth,
+      taper: new Float32Array(0), reachT: [], reachS: [], start: 0, flowT: [], flowW: [], flowS: [], deathTime: Infinity, born: birth,
     };
     limbs.push(limb);
     return limb;
@@ -288,6 +290,20 @@ export function grow(data: Dataset): Organism {
   settle(limbs, topLeaves, leaves.length, spread, placer);
   const girth = girthFor(leaves);
   clear(leaves, limbs, girth, totalFlow);
+
+  // --- where each commit left each limb, now that forks have a place
+  frames.forEach((frame, i) => {
+    const t = frameTime[i];
+    for (const [f] of frame.c) {
+      const leaf = leafOf.get(f);
+      if (!leaf) continue;
+      let slot = leaf.slot;
+      for (let limb: Limb | null = leaf.limb; limb; slot = limb.slot, limb = limb.parent) {
+        const k = upto(limb.flowT, t);
+        limb.flowS[k] = Math.max(limb.flowS[k] ?? 0, slot);
+      }
+    }
+  });
 
   // --- growth schedule
   let longest = 1;

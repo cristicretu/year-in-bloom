@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { load, presets } from "../data/load";
 import { LoadError } from "../data/github";
 import { grow, touchesAt, upto, type Organism } from "../engine/organism";
-import { themes, type Mode } from "../engine/render";
+import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, languageCounter, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
 import { Player, type Hover } from "./player";
@@ -23,7 +23,7 @@ export function App() {
 
   const [organism, setOrganism] = useState<Organism | null>(null);
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<Mode>("light");
+  const [mode, setMode] = useState<Mode>("dark");
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [away, setAway] = useState(false);
@@ -58,8 +58,8 @@ export function App() {
     }
     if (frame !== frameRef.current) {
       frameRef.current = frame;
-      const total = formatCount(o.data.commits);
-      counter.current!.textContent = `${f.gap ? "~" : ""}${formatCount(f.n).padStart(total.length, "0")} / ${total}`;
+      const total = (o.data.startsLate ? "~" : "") + formatCount(o.data.commits);
+      counter.current!.textContent = `${f.gap || o.data.startsLate ? "~" : ""}${formatCount(f.n).padStart(formatCount(o.data.commits).length, "0")} / ${total}`;
       date.current!.textContent = formatDate(f.t);
       fileCount.current!.textContent = plural(f.k, "file");
       range.current?.setAttribute("aria-valuetext", `Commit ${f.n} of ${o.data.commits}, ${formatDate(f.t)}`);
@@ -114,6 +114,7 @@ export function App() {
       document.title = `${data.repo} in bloom`;
     } catch (e) {
       if (control.signal.aborted) return;
+      setText(input);
       setError(e instanceof LoadError ? e.message : "This repo couldn't be drawn. Try another one.");
       if (!(e instanceof LoadError)) console.error(e);
     } finally {
@@ -160,7 +161,7 @@ export function App() {
     setSaving(true);
     setError("");
     try {
-      save(await posterBlob(organism!, mode), fileName("png"));
+      save(await posterBlob(organism!, mode, player.current!.view), fileName("png"));
     } catch {
       setError("The poster couldn't be saved. Try again.");
     } finally {
@@ -174,7 +175,7 @@ export function App() {
     setError("");
     setRecording(0);
     try {
-      const { blob, ext } = await recordVideo(organism!, mode, setRecording, control.signal);
+      const { blob, ext } = await recordVideo(organism!, mode, player.current!.view, setRecording, control.signal);
       save(blob, fileName(ext));
     } catch {
       if (!control.signal.aborted) setError("The video couldn't be recorded. Try again, or save the poster.");
@@ -190,7 +191,7 @@ export function App() {
   return (
     <main data-away={away || undefined}>
       <canvas ref={canvas} className="stage" role="img"
-        aria-label={organism ? `${organism.data.repo} drawn as a branching organism` : "Loading"} />
+        aria-label={organism ? `${organism.data.repo} grown as a branching glass specimen` : "Loading"} />
 
       <header>
         <div className="source">
@@ -270,10 +271,11 @@ export function App() {
           </div>
           <button className="reset" disabled={!away} onClick={() => player.current!.home()}>Reset view</button>
         </div>
-        {(estimated || drawn || organism?.data.cutAt) && (
+        {(estimated || drawn || organism?.data.cutAt || organism?.data.startsLate) && (
           <p className="note">
             {[
               estimated && `File dates are estimated from snapshots of the file tree.${token ? "" : " Add a token to read real diffs."}`,
+              organism?.data.startsLate && `GitHub couldn't return the oldest commits, so this starts on ${formatDate(organism.data.frames[0].t)}.`,
               organism?.data.cutAt && `GitHub cuts very large file trees short: this one ends at ${organism.data.cutAt.split("/").slice(0, 2).join("/")}.`,
               drawn && `Drawing ${formatCount(organism!.leaves.length)} of ${formatCount(organism!.sampledFrom)} files, counting deleted ones.`,
             ].filter(Boolean).join(" ")}

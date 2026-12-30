@@ -28,4 +28,6 @@ export interface Dataset {
   windows?: Record<number, [number, number]>;
   /** Last path GitHub returned, when it cut the file tree short. */
   cutAt?: string;
+  /** The oldest commits could not be read: the story starts later and the total is approximate. */
+  startsLate?: boolean;
 }
