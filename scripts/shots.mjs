@@ -48,7 +48,7 @@ const desk = { width: 1440, height: 900 };
 
 const diri = async (mode) => {
   const page = await open(desk);
-  if (mode === "light") await page.getByRole("button", { name: "Light" }).click();
+  if (mode === "night") await page.getByRole("button", { name: "Night" }).click();
   for (const share of [0.25, 0.65, 1]) {
     const at = await seek(page, share);
     await page.screenshot({ path: `${dir}/diri-${mode}-${share * 100}.png` });
@@ -66,7 +66,7 @@ const remote = async () => {
   await page.waitForFunction((r) => document.title.toLowerCase().startsWith(r.toLowerCase()) || document.querySelector(".status.error"), live, { timeout: 40000 });
   const fault = await page.locator(".status.error").textContent({ timeout: 200 }).catch(() => null);
   console.log(`live ${live}: ${fault ?? "loaded"} in ${Date.now() - t} ms, ${calls} API calls`);
-  // A failed load leaves the previous specimen up, which must not be saved under this repo's name.
+  // A failed load leaves the previous tree up, which must not be saved under this repo's name.
   if (fault) {
     process.exitCode = 1;
     return page.close();
@@ -105,7 +105,7 @@ const rate = async (repo) => {
 };
 await rate("cristicretu/diri");
 await rate("sveltejs/svelte");
-await Promise.all([diri("light"), diri("dark"), remote(), phone()]);
+await Promise.all([diri("day"), diri("night"), remote(), phone()]);
 await browser.close();
 await server.close();
 console.log(errors.length ? `console errors:\n${errors.join("\n")}` : "console errors: 0");

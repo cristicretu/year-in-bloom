@@ -298,7 +298,7 @@ export function grow(data: Dataset): Organism {
       const leaf = leafOf.get(f);
       if (!leaf) continue;
       let slot = leaf.slot;
-      for (let limb: Limb | null = leaf.limb; limb; slot = limb.slot, limb = limb.parent) {
+      for (let limb: Limb | null = leaf.limb; limb; slot = limb.parent === root ? 1 : limb.slot, limb = limb.parent) {
         const k = upto(limb.flowT, t);
         limb.flowS[k] = Math.max(limb.flowS[k] ?? 0, slot);
       }

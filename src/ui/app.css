@@ -1,8 +1,8 @@
 :root {
-  --paper: #f1efe9;
-  --ink: #111110;
-  --soft: #66645d;
-  --line: #111110;
+  --paper: #eef6ee;
+  --ink: #17261a;
+  --soft: #22352a;
+  --line: #17261a;
   --fault: #a8300f;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   color-scheme: light;
@@ -11,10 +11,10 @@
   -webkit-font-smoothing: antialiased;
 }
 :root[data-mode="dark"] {
-  --paper: #07090a;
-  --ink: #e9e6dd;
-  --soft: #99968d;
-  --line: #e9e6dd;
+  --paper: #101a3a;
+  --ink: #fbf3df;
+  --soft: #c3c9dd;
+  --line: #fbf3df;
   --fault: #f08a68;
   color-scheme: dark;
 }
@@ -31,15 +31,15 @@ button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
 /* Chrome floats over the canvas and only its controls catch the pointer. */
-header, footer { position: absolute; left: 32px; right: 32px; pointer-events: none; isolation: isolate; }
+header, footer { text-shadow: 0 0 12px color-mix(in srgb, var(--paper) 80%, transparent); position: absolute; left: 32px; right: 32px; pointer-events: none; isolation: isolate; }
 header { top: 24px; display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
 footer { bottom: 20px; opacity: 0; transition: opacity 300ms ease; }
 footer[data-ready="true"] { opacity: 1; }
 /* Zoomed in, limbs pass beneath the text, so the paper rises behind it. */
 header::before, footer::before { content: ""; position: absolute; z-index: -1; left: -32px; right: -32px; opacity: 0; transition: opacity 200ms ease; }
-header::before { top: -24px; bottom: -44px; background: linear-gradient(var(--paper) 58%, transparent); }
-footer::before { bottom: -20px; top: -90px; background: linear-gradient(transparent, var(--paper) 84px); }
-main[data-away] :is(header, footer)::before { opacity: 0.94; }
+header::before { top: -24px; bottom: -70px; background: linear-gradient(var(--paper) 30%, transparent); }
+footer::before { bottom: -20px; top: -110px; background: linear-gradient(transparent, var(--paper) 78%); }
+main[data-away] :is(header, footer)::before { opacity: 0.62; }
 header button, header input, footer button, footer input { pointer-events: auto; }
 
 .source { width: min(330px, 100%); }
@@ -73,7 +73,7 @@ nav button[aria-current] { color: var(--ink); }
 .legend > p { font-weight: 600; margin-bottom: 4px; }
 .legend ul { list-style: none; }
 .legend li { display: flex; align-items: center; gap: 8px; line-height: 1.55; }
-.legend i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.legend i { width: 9px; height: 9px; box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85); border-radius: 50%; flex: none; }
 .legend b { font-weight: 400; color: var(--soft); margin-left: auto; padding-left: 16px; }
 
 .transport { display: flex; align-items: center; gap: 18px; }
@@ -91,7 +91,8 @@ nav button[aria-current] { color: var(--ink); }
 .speeds button { padding: 6px; font-size: 13px; }
 .speeds button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 .reset { font-size: 13px; padding: 6px 0; }
-.note { font-size: 12px; color: var(--soft); margin-top: 4px; text-wrap: pretty; }
+.reset:disabled { visibility: hidden; }
+.note { font-size: 12px; font-weight: 500; color: var(--soft); margin-top: 4px; text-wrap: pretty; }
 
 aside { position: absolute; z-index: 2; max-width: 320px; padding: 9px 12px; background: var(--paper); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent), 0 6px 20px rgb(0 0 0 / 0.08); font-size: 13px; color: var(--soft); pointer-events: none; overflow-wrap: anywhere; }
 aside .path { color: var(--ink); font-weight: 600; }

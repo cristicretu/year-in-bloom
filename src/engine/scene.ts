@@ -1,0 +1,566 @@
+/** Draws an organism as a painted tree on a hill. Growth, wind and falling leaves run on the GPU. */
+import * as THREE from "three";
+import { land } from "./land";
+import { flowAt, frameAt, girthAt, reachAt, touchesAt, upto, type Leaf, type Limb, type Organism } from "./organism";
+import { copse, cottage, dice, grass, ground, spray, wild } from "./props";
+import * as S from "./shaders";
+import { LIMB_FRAG, LIMB_VERT, TEX } from "./shaders";
+import { embed, type Space } from "./space";
+import type { Mode } from "./theme";
+
+const LOOK = {
+  light: { sun: [0.72, 0.66, 0.34], lit: [1.2, 1.12, 0.94], shade: [0.4, 0.5, 0.68], air: "#c4e4ee", pulse: "#ffcf5e", bloom: 0.35, cut: 0.95 },
+  dark: { sun: [-0.62, 0.66, 0.3], lit: [0.34, 0.43, 0.72], shade: [0.11, 0.15, 0.32], air: "#46639b", pulse: "#ffb14a", bloom: 0.9, cut: 0.7 },
+};
+/** How many files, at most, are hung with a lantern, and the fewest commits that earn one. */
+const LAMPS = 26, EARN = 8;
+/** The panorama's lowest and highest elevation, in radians. */
+const SPAN = new THREE.Vector2(-0.03, 1.2);
+
+export interface Camera { yaw: number; pitch: number; zoom: number; panX: number; panY: number }
+export const homeCamera = (): Camera => ({ yaw: 0.12, pitch: 0.055, zoom: 1, panX: 0, panY: 0 });
+
+const raw = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: Partial<THREE.ShaderMaterialParameters> = {}) =>
+  new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader, fragmentShader, uniforms, ...extra });
+const flat = { depthTest: false, depthWrite: false };
+
+export type Target = { leaf: Leaf; limb?: undefined } | { limb: Limb; leaf?: undefined };
+type Live = { attr: THREE.InstancedBufferAttribute; leaves: Leaf[] }[];
+
+export class Scene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera = new THREE.PerspectiveCamera(36, 1, 1, 20000);
+  private sun = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 10);
+  /** The tree casts shadows; the world only receives them. */
+  private tree = new THREE.Scene();
+  private world = new THREE.Scene();
+  private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+  private quadScene = new THREE.Scene();
+  private bare = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  private u: Record<string, THREE.IUniform> = {
+    uTime: { value: 0 }, uSpeed: { value: 1 }, uDim: { value: 0 }, uScale: { value: 1 }, uLift: { value: 0 }, uBole: { value: 1 }, uNight: { value: 0 },
+    uClock: { value: 0 }, uHaze: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Vector3() }, uShade: { value: new THREE.Vector3() },
+    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() },
+    uShadow: { value: this.bare }, uShadowMat: { value: new THREE.Matrix4() }, uLimbs: { value: null }, uSpray: { value: spray(15, 34) }, uFlue: { value: new THREE.Vector3() },
+    /** Where the sun or moon hangs. The moon is seen ahead while its light falls from the side, as a painter would cheat it. */
+    uDisc: { value: new THREE.Vector3() },
+    uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uSpan: { value: SPAN },
+    uBank: { value: null }, uLoose: { value: null },
+  };
+  private sky = raw(S.QUAD_VERT, S.SKY_FRAG, this.u, flat);
+  private cloud = raw(S.QUAD_VERT, S.CLOUD_FRAG, { uNight: this.u.uNight, uSpan: this.u.uSpan, uLayer: { value: 0 } }, flat);
+  private brush = raw(S.QUAD_VERT, S.BRUSH_FRAG, { uImage: { value: null }, uPixel: { value: new THREE.Vector2() } }, flat);
+  private glow = raw(S.QUAD_VERT, S.GLOW_FRAG, { uImage: { value: null }, uStep: { value: new THREE.Vector2() }, uCut: { value: 0.9 } }, flat);
+  private final = raw(S.QUAD_VERT, S.FINAL_FRAG, { uImage: { value: null }, uGlow: { value: null }, uBloom: { value: 0 }, uNight: this.u.uNight, uSize: { value: new THREE.Vector2(1, 1) } }, flat);
+  private shadow = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: new THREE.DepthTexture(2048, 2048) });
+  private panorama: THREE.WebGLRenderTarget[] = [];
+  private targets: THREE.WebGLRenderTarget[] = [];
+  private o: Organism | null = null;
+  space: Space | null = null;
+  private data = new Float32Array(0);
+  private limbTex: THREE.DataTexture | null = null;
+  private life: Live = [];
+  private touch: Live = [];
+  private focusAttrs: Live = [];
+  /** Fewer, larger leaves, so they still read as leaves at the size of a crown. */
+  private bold = spray(7, 56);
+  private frame = -1;
+  private spheres = new Float32Array(0);
+  private girth = 1;
+  /** Radius of one file's leaves. */
+  private puff = 5;
+  /** Focused limbs, and how far along each the light goes. */
+  private lit = new Map<Limb, number>();
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    this.renderer.autoClear = false;
+    this.bare.needsUpdate = true;
+    this.quad.frustumCulled = false;
+    this.quadScene.add(this.quad);
+    const wide = Math.min(8192, this.renderer.capabilities.maxTextureSize, matchMedia("(max-width: 720px)").matches ? 4096 : 8192);
+    const high = Math.round((wide * (SPAN.y - SPAN.x)) / (Math.PI * 2));
+    this.panorama = [0, 1].map(() => new THREE.WebGLRenderTarget(wide, high, { depthBuffer: false, wrapS: THREE.RepeatWrapping, colorSpace: THREE.NoColorSpace }));
+    this.u.uBank.value = this.panorama[0].texture;
+    this.u.uLoose.value = this.panorama[1].texture;
+    this.setMode("light");
+  }
+
+  setMode(mode: Mode) {
+    const l = LOOK[mode];
+    this.u.uNight.value = mode === "dark" ? 1 : 0;
+    this.u.uSun.value.set(...(l.sun as [number, number, number])).normalize();
+    this.u.uDisc.value.copy(mode === "dark" ? new THREE.Vector3(0.07, 0.155, -1).normalize() : this.u.uSun.value);
+    this.u.uLit.value.set(...(l.lit as [number, number, number]));
+    this.u.uShade.value.set(...(l.shade as [number, number, number]));
+    this.u.uAir.value.set(l.air);
+    this.u.uPulse.value.set(l.pulse);
+    this.final.uniforms.uBloom.value = l.bloom;
+    this.cut = l.cut;
+    this.panorama.forEach((t, i) => {
+      this.cloud.uniforms.uLayer.value = i;
+      this.pass(this.cloud, t);
+    });
+  }
+  private cut = 0.9;
+
+  setSize(w: number, h: number) {
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h, false);
+    this.targets.forEach((t) => t.dispose());
+    const make = (tw: number, th: number, samples = 0, depth = false) =>
+      new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    const q = 4;
+    this.targets = [make(w, h, 4, true), make(w, h), make(Math.ceil(w / q), Math.ceil(h / q)), make(Math.ceil(w / q), Math.ceil(h / q))];
+    this.camera.aspect = w / h;
+    this.final.uniforms.uSize.value.set(w, h);
+  }
+
+  show(o: Organism) {
+    for (const scene of [this.tree, this.world]) {
+      scene.traverse((m) => m instanceof THREE.Mesh && (m.geometry.dispose(), (m.material as THREE.Material).dispose()));
+      scene.clear();
+    }
+    this.o = o;
+    this.frame = -1;
+    this.life = [];
+    this.touch = [];
+    this.focusAttrs = [];
+    this.lit = new Map();
+    const space = (this.space = embed(o));
+    this.u.uSpeed.value = space.longest / 0.95;
+    this.u.uScale.value = space.radius;
+    this.u.uBole.value = space.bole;
+    this.girth = (space.radius * 0.038) / o.girth;
+    this.puff = Math.max(space.radius * 0.036, Math.min(5 + 1.2 * Math.min(1, 500 / o.leaves.length), space.radius * 0.125));
+    this.buildLimbs(o, space);
+    this.buildLeaves(o, space);
+    this.buildWorld(space);
+    this.buildSpheres(o, space);
+  }
+
+  private buildLimbs(o: Organism, space: Space) {
+    const list = [...space.limbs];
+    let verts = 0, tris = 0;
+    const ringOf = (l: Limb) => (l.weight / o.totalFlow > 0.02 ? 40 : l.weight / o.totalFlow > 0.002 ? 15 : 6);
+    for (const [l, p] of list) {
+      verts += p.n * (ringOf(l) + 1);
+      tris += (p.n - 1) * ringOf(l) * 2;
+    }
+    const center = new Float32Array(verts * 3), side = new Float32Array(verts * 3), data = new Float32Array(verts * 4);
+    const tan = new Float32Array(verts * 3);
+    const ring = new Float32Array(verts), index = new Uint32Array(tris * 3);
+    let v = 0, k = 0;
+    const T = new THREE.Vector3(), N = new THREE.Vector3(), B = new THREE.Vector3();
+    for (const [l, p] of list) {
+      const m = ringOf(l);
+      N.set(0, 0, 0);
+      for (let i = 0; i < p.n; i++) {
+        T.fromArray(p.t, i * 3);
+        // Carry the frame along so the tube never twists.
+        if (i === 0) N.crossVectors(T, Math.abs(T.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0));
+        N.addScaledVector(T, -N.dot(T)).normalize();
+        B.crossVectors(T, N);
+        const u = i / (p.n - 1);
+        // The bole flares where it meets the ground.
+        const taper = l.parent ? l.taper[Math.min(l.taper.length - 1, Math.round(u * (l.taper.length - 1)))] : 1 + 0.95 * Math.exp(-u * 6);
+        const x = p.p[i * 3], y = p.p[i * 3 + 1], z = p.p[i * 3 + 2];
+        for (let j = 0; j <= m; j++) {
+          const a = (j / m) * Math.PI * 2;
+          const c = Math.cos(a), s = Math.sin(a);
+          center.set([x, y, z], v * 3);
+          side.set([N.x * c + B.x * s, N.y * c + B.y * s, N.z * c + B.z * s], v * 3);
+          tan.set([B.x * c - N.x * s, B.y * c - N.y * s, B.z * c - N.z * s], v * 3);
+          data.set([l.id, u * (l.parent ? l.length : space.bole), taper, p.d[i]], v * 4);
+          ring[v] = a;
+          if (i < p.n - 1 && j < m) {
+            index.set([v, v + m + 1, v + 1, v + 1, v + m + 1, v + m + 2], k);
+            k += 6;
+          }
+          v++;
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("aCenter", new THREE.BufferAttribute(center, 3));
+    g.setAttribute("aSide", new THREE.BufferAttribute(side, 3));
+    g.setAttribute("aTan", new THREE.BufferAttribute(tan, 3));
+    g.setAttribute("aData", new THREE.BufferAttribute(data, 4));
+    g.setAttribute("aRing", new THREE.BufferAttribute(ring, 1));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    const rows = Math.ceil(o.limbs.length / TEX) * 4;
+    this.data = new Float32Array(TEX * rows * 4);
+    this.limbTex?.dispose();
+    this.limbTex = new THREE.DataTexture(this.data, TEX, rows, THREE.RGBAFormat, THREE.FloatType);
+    this.u.uLimbs.value = this.limbTex;
+    this.add(this.tree, g, raw(LIMB_VERT, LIMB_FRAG, this.u, { side: THREE.DoubleSide }));
+  }
+
+  private add(scene: THREE.Scene, g: THREE.BufferGeometry, m: THREE.Material, order = 0) {
+    g.boundingSphere = new THREE.Sphere(); // never culled, so never measured
+    const mesh = new THREE.Mesh(g, m);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    scene.add(mesh);
+  }
+
+  private instanced<T>(base: THREE.BufferGeometry, items: T[], attrs: Record<string, [number, (l: T, i: number) => number[]]>) {
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = base.index;
+    for (const name in base.attributes) g.setAttribute(name, base.attributes[name]);
+    g.instanceCount = items.length;
+    const out: Record<string, THREE.InstancedBufferAttribute> = {};
+    for (const [name, [size, get]] of Object.entries(attrs)) {
+      const arr = new Float32Array(items.length * size);
+      items.forEach((l, i) => arr.set(get(l, i), i * size));
+      g.setAttribute(name, (out[name] = new THREE.InstancedBufferAttribute(arr, size)));
+    }
+    return { g, out };
+  }
+
+  private buildLeaves(o: Organism, space: Space) {
+    const at = (l: Leaf) => space.leaves.get(l)!;
+    const life = (l: Leaf): number[] => [l.start, Number.isFinite(l.deathTime) ? l.deathTime : 1e6, -1, at(l).dist];
+    const tint = (hex: string) => new THREE.Color(hex).toArray();
+    const seed = (i: number) => (i * 0.61803) % 1;
+    // Leaves deep in the crown sit in its shade, and no two puffs are quite the same.
+    const shade = (l: Leaf, i: number) => {
+      const p = at(l).tip, k = 1 - 0.34 * space.crowd(p.x, p.y, p.z);
+      return new THREE.Color(l.lang.tint).offsetHSL((seed(i * 3) - 0.5) * 0.035, 0, (seed(i * 5) - 0.5) * 0.07).multiplyScalar(k).toArray();
+    };
+    const follow = (out: Record<string, THREE.InstancedBufferAttribute>, leaves: Leaf[]) => {
+      this.life.push({ attr: out.iLife, leaves });
+      this.focusAttrs.push({ attr: out.iFocus, leaves });
+      if (out.iTouch) this.touch.push({ attr: out.iTouch, leaves });
+    };
+
+    const stem = new THREE.CylinderGeometry(1, 1, 1, 5, 9, true).translate(0, 0.5, 0);
+    const stems = this.instanced(stem, o.leaves, {
+      iBase: [3, (l) => at(l).base.toArray()], iCtrl: [3, (l) => at(l).ctrl.toArray()], iTip: [3, (l) => at(l).tip.toArray()],
+      iKind: [2, (l) => (space.flowers.has(l) ? [0, space.radius * 0.011] : [1, 1])], iLife: [4, life], iFocus: [1, () => [0]],
+    });
+    follow(stems.out, o.leaves);
+    this.add(this.tree, stems.g, raw(S.STEM_VERT, S.STEM_FRAG, this.u, { side: THREE.DoubleSide }));
+
+    const crown = o.leaves.filter((l) => !space.flowers.has(l));
+    if (crown.length) {
+      // Fewer files get fuller puffs, so a young repo still has a crown.
+      const cards = Math.round(Math.max(9, Math.min(44, 26000 / crown.length)));
+      const puff = this.puff;
+      const { g, out } = this.instanced(sprays(cards), crown, {
+        iTip: [3, (l) => at(l).tip.toArray()], iColor: [3, shade], iLife: [4, life],
+        iKind: [3, (_, i) => [1, puff * (0.72 + 0.5 * seed(i * 7)), seed(i)]], iTouch: [1, () => [1]], iFocus: [1, () => [0]],
+      });
+      follow(out, crown);
+      this.add(this.tree, g, raw(S.LEAF_VERT, S.LEAF_FRAG, { ...this.u, uSpray: { value: this.bold } }, { side: THREE.DoubleSide }));
+    }
+
+    const last = (l: Leaf) => l.touchCount[l.touchCount.length - 1];
+    const busy = crown.filter((l) => last(l) >= EARN).sort((a, b) => last(b) - last(a) || a.file - b.file).slice(0, LAMPS);
+    if (busy.length) {
+      const need = Math.max(EARN, Math.min(...busy.map(last)));
+      const { g, out } = this.instanced(lantern(), busy, {
+        iTip: [3, (l) => at(l).tip.toArray()], iLife: [4, life], iTouch: [1, () => [1]], iNeed: [1, () => [need]], iFocus: [1, () => [0]],
+      });
+      follow(out, busy);
+      this.add(this.tree, g, raw(S.LAMP_VERT, S.LAMP_FRAG, this.u, { side: THREE.DoubleSide }));
+    }
+
+    const roots = o.leaves.filter((l) => space.flowers.has(l));
+    if (roots.length) {
+      const { g, out } = this.instanced(new THREE.PlaneGeometry(2, 2), roots, {
+        iTip: [3, (l) => at(l).tip.toArray()], iColor: [3, (l) => tint(l.lang.tint)], iLife: [4, life],
+        iKind: [3, (_, i) => [1, space.radius * 0.03, seed(i)]], iFocus: [1, () => [0]],
+      });
+      follow(out, roots);
+      this.add(this.world, g, raw(S.FLOWER_VERT, S.FLOWER_FRAG, this.u, { side: THREE.DoubleSide }));
+    }
+  }
+
+  private buildWorld(space: Space) {
+    const s = space.radius;
+    const small = matchMedia("(max-width: 720px)").matches;
+    const tint = (hex: string) => new THREE.Color(hex).toArray();
+    const always = [-20, 1e6, -1, 0];
+    this.add(this.world, ground(), raw(S.LAND_VERT, S.LAND_FRAG, this.u, { side: THREE.DoubleSide }));
+    this.add(this.world, grass(s, small ? 60000 : 130000), raw(S.GRASS_VERT, S.FLAT_FRAG, this.u, { side: THREE.DoubleSide }));
+    const blooms = this.instanced(new THREE.PlaneGeometry(2, 2), wild(s), {
+      iTip: [3, (b) => b.tip.toArray()], iColor: [3, (b) => tint(b.color)], iLife: [4, () => always], iKind: [3, (b) => [1, b.size, b.seed]], iFocus: [1, () => [0]],
+    });
+    this.add(this.world, blooms.g, raw(S.FLOWER_VERT, S.FLOWER_FRAG, this.u, { side: THREE.DoubleSide }));
+    const { puffs, stems } = copse(s);
+    const far = this.instanced(sprays(30), puffs, {
+      iTip: [3, (p) => p.tip.toArray()], iColor: [3, (p) => tint(p.color)], iLife: [4, () => always], iKind: [3, (p) => [0, p.size, p.seed]], iTouch: [1, () => [1]], iFocus: [1, () => [1]],
+    });
+    this.add(this.world, far.g, raw(S.LEAF_VERT, S.LEAF_FRAG, this.u, { side: THREE.DoubleSide }));
+    const trunks = this.instanced(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0), stems, {
+      iBase: [3, (p) => p.base.toArray()], iCtrl: [3, (p) => p.base.clone().lerp(p.tip, 0.5).toArray()], iTip: [3, (p) => p.tip.toArray()],
+      iKind: [2, (p) => [0, p.girth]], iLife: [4, () => always], iFocus: [1, () => [1]],
+    });
+    this.add(this.world, trunks.g, raw(S.STEM_VERT, S.STEM_FRAG, this.u, { side: THREE.DoubleSide }));
+    const { g, flue } = cottage(s);
+    this.u.uFlue.value.copy(flue);
+    this.add(this.world, g, raw(S.HOUSE_VERT, S.HOUSE_FRAG, this.u));
+    const clear = { transparent: true, depthWrite: false };
+    const smoke = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(12).keys()], { iId: [1, (i) => [i]] });
+    this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, this.u, clear), 1);
+    const roll = dice(83);
+    const motes = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(110).keys()], { iRnd: [4, () => [roll(), roll(), roll(), roll()]] });
+    this.add(this.world, motes.g, raw(S.MOTE_VERT, S.MOTE_FRAG, this.u, clear), 2);
+  }
+
+  /** Lights one file or directory and its whole path to the root. */
+  setFocus(target: Target | null) {
+    if (!target) return;
+    this.lit = new Map();
+    const chosen = new Set<Leaf>();
+    if (target.leaf) chosen.add(target.leaf);
+    else {
+      const walk = (l: Limb) => {
+        this.lit.set(l, 1e5);
+        for (const b of l.buds) if (b.limb) walk(b.limb); else chosen.add(b.leaf);
+      };
+      walk(target.limb);
+    }
+    let slot = target.leaf ? target.leaf.slot : target.limb.slot;
+    for (let l = target.leaf ? target.leaf.limb : target.limb.parent; l; slot = l.slot, l = l.parent) this.lit.set(l, l.parent ? Math.max(slot, 0.01) : target.leaf?.limb === l ? 0 : 1e5);
+    for (const { attr, leaves } of this.focusAttrs) {
+      leaves.forEach((l, i) => attr.setX(i, chosen.has(l) ? 1 : 0));
+      attr.needsUpdate = true;
+    }
+  }
+  setDim(v: number) { this.u.uDim.value = v; }
+
+  /** Nearest grown file, or failing that directory, to a point given in 0..1 of the frame. */
+  pick(x: number, y: number, t: number, reach: number): Target | null {
+    const o = this.o, space = this.space;
+    if (!o || !space) return null;
+    const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+    const aspect = this.camera.aspect;
+    let best: Target | null = null, least = reach, depth = Infinity;
+    const test = (px: number, py: number, pz: number, bias: number) => {
+      const w = m[3] * px + m[7] * py + m[11] * pz + m[15];
+      const sx = ((m[0] * px + m[4] * py + m[8] * pz + m[12]) / w) * 0.5 + 0.5;
+      const sy = 0.5 - ((m[1] * px + m[5] * py + m[9] * pz + m[13]) / w) * 0.5;
+      const d = Math.hypot((sx - x) * aspect, sy - y) + bias;
+      // Among things under the cursor, the one in front wins.
+      if (w <= 0 || d > reach) return false;
+      if (d < least * 0.6 || (d < reach * 0.6 && w < depth) || (d < least && depth === Infinity)) {
+        least = Math.max(d, reach * 0.35);
+        depth = w;
+        return true;
+      }
+      return false;
+    };
+    const lift = this.lift(t);
+    for (const [leaf, p] of space.leaves) if (t > leaf.start + 0.5 && t < leaf.deathTime + 0.8 && test(p.tip.x, p.tip.y + (space.flowers.has(leaf) ? 0 : lift), p.tip.z, 0)) best = { leaf };
+    if (best) return best;
+    for (const [limb, p] of space.limbs) {
+      if (limb.twig || !limb.parent || t < limb.start) continue;
+      const grown = (reachAt(limb, t, o.speed) / limb.length) * (p.n - 1);
+      for (let i = 0; i <= grown; i++) if (test(p.p[i * 3], p.p[i * 3 + 1] + lift, p.p[i * 3 + 2], reach * 0.2)) best = { limb };
+    }
+    return best;
+  }
+  /** The box around everything grown so far, eased, for the camera pull-back: x, z, top, half width. */
+  private buildSpheres(o: Organism, space: Space) {
+    const n = 200, reach = this.puff * 1.5;
+    const raw = new Float32Array(n * 4);
+    const items = o.leaves.filter((l) => !space.flowers.has(l)).map((l) => ({ t: l.start, p: space.leaves.get(l)!.tip }));
+    for (const [l, p] of space.limbs) if (l.parent) for (let i = 0; i < p.n; i += 3) items.push({ t: l.start, p: new THREE.Vector3().fromArray(p.p, i * 3) });
+    items.sort((a, b) => a.t - b.t);
+    const lo = new THREE.Vector3(-8, 0, -8), hi = new THREE.Vector3(8, 8, 8);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const t = (i / (n - 1)) * o.duration + 0.6;
+      for (; k < items.length && items[k].t <= t; k++) { lo.min(items[k].p); hi.max(items[k].p); }
+      raw.set([(lo.x + hi.x) / 2, (lo.z + hi.z) / 2, hi.y + reach, Math.hypot(hi.x - lo.x, hi.z - lo.z) * 0.45 + reach], i * 4);
+    }
+    this.spheres = new Float32Array(raw.length);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) {
+      let s = 0;
+      for (let d = -9; d <= 9; d++) s += raw[Math.max(0, Math.min(n - 1, i + d)) * 4 + c];
+      this.spheres[i * 4 + c] = s / 19;
+    }
+  }
+  private sphereAt(t: number) {
+    const n = this.spheres.length / 4;
+    const f = Math.max(0, Math.min(1, t / this.o!.duration)) * (n - 1);
+    const i = Math.min(n - 2, Math.floor(f));
+    return [0, 1, 2, 3].map((c) => this.spheres[i * 4 + c] + (this.spheres[i * 4 + 4 + c] - this.spheres[i * 4 + c]) * (f - i));
+  }
+  /** Height of the bole: it lengthens as churn passes through it. */
+  private lift(t: number) {
+    const o = this.o!, u = Math.max(0, Math.min(1, t / 0.9));
+    return this.space!.bole * (0.34 + 0.66 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow)) * u * u * (3 - 2 * u);
+  }
+
+  /** `inset` keeps the tree clear of text: fractions of the frame, top and bottom. */
+  aim(t: number, cam: Camera, inset = { top: 0.06, bottom: 0.1 }) {
+    const [x, z, crown, wide] = this.sphereAt(t);
+    const s = this.space!.radius, c = this.camera, high = crown + this.lift(t);
+    const room = 1 - inset.top - inset.bottom;
+    const half = Math.tan((c.fov * Math.PI) / 360);
+    const dist = (Math.max(high / 2 / room, wide / (c.aspect * 0.94)) * 1.12) / half / cam.zoom;
+    const target = new THREE.Vector3(x, high / 2, z);
+    const dir = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
+    c.position.copy(target).addScaledVector(dir, dist);
+    c.up.set(0, 1, 0);
+    c.lookAt(target);
+    c.updateMatrixWorld();
+    const right = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(c.matrixWorld, 1);
+    const unit = 2 * half * dist;
+    c.position.addScaledVector(right, -cam.panX * unit).addScaledVector(up, (cam.panY + (inset.top - inset.bottom) / 2) * unit);
+    // Never under the hill.
+    c.position.y = Math.max(c.position.y, land(c.position.x, c.position.z, s) + Math.min(dist * 0.12, s * 0.16));
+    c.near = Math.max(0.5, dist * 0.02);
+    c.far = s * 60 + dist;
+    c.updateMatrixWorld();
+    c.updateProjectionMatrix();
+    this.u.uEye.value.copy(c.position);
+    this.u.uHaze.value = dist * 1.1;
+    this.u.uCrown.value.set(x, high * 0.52, z);
+    c.matrixWorld.extractBasis(this.u.uRight.value, this.u.uUp.value, this.u.uAhead.value);
+    this.u.uAhead.value.negate();
+    this.u.uRight.value.multiplyScalar(half * c.aspect);
+    this.u.uUp.value.multiplyScalar(half);
+    // The sun's camera covers the crown and the ground its shadow falls on.
+    const r = Math.max(high, wide * 1.3) * 0.86;
+    this.sun.left = this.sun.bottom = -r; this.sun.right = this.sun.top = r;
+    this.sun.near = 1; this.sun.far = r * 7;
+    this.sun.position.set(x, high / 2, z).addScaledVector(this.u.uSun.value, r * 3.5);
+    this.sun.lookAt(x, high / 2, z);
+    this.sun.updateMatrixWorld();
+    this.sun.updateProjectionMatrix();
+    this.u.uShadowMat.value.multiplyMatrices(this.sun.projectionMatrix, this.sun.matrixWorldInverse);
+  }
+
+  /** `t` is the moment in the repo's history; `clock` drives the weather. */
+  render(t: number, clock: number) {
+    const o = this.o;
+    if (!o) return;
+    this.u.uTime.value = t;
+    this.u.uClock.value = clock;
+    this.u.uLift.value = this.lift(t);
+    // A seedling is slender: girth lags behind height for the first moments.
+    const slim = this.girth * (0.16 + 0.84 * Math.min(1, t / 3.2) ** 1.5);
+    const all = [...o.paint, o.limbs[0]];
+    for (const l of all) {
+      const a = ((l.id % TEX) + Math.floor(l.id / TEX) * 4 * TEX) * 4;
+      const reach = !l.parent ? 1e4 : t <= l.start ? 0 : reachAt(l, t, o.speed);
+      const i = upto(l.reachT, t) - 1;
+      // Only the growing end beyond the last fork tapers, so a fork never hangs off a point.
+      let tip = Math.min(reach * 0.6, 11), held = false;
+      for (let k = Math.min(i, l.buds.length - 1); k >= 0 && !held; k--) {
+        const limb = l.buds[k].limb;
+        if (!limb || t < limb.start) continue;
+        const fuse = Math.min(1, (t - limb.start) / 0.8);
+        tip += (Math.min(tip, Math.max(0, reach - limb.slot)) - tip) * fuse;
+        held = fuse === 1;
+      }
+      this.data[a] = reach;
+      this.data[a + 1] = girthAt(o, l, t) * slim;
+      this.data[a + 2] = Math.max(0, Math.min(1, (t - l.deathTime) / 1.6));
+      this.data[a + 3] = tip;
+      const b = a + TEX * 4;
+      const j = upto(l.flowT, t);
+      for (let q = 0; q < 4; q++) this.data[b + q] = j - q >= 0 && l.flowT[j - q] > 0 ? l.flowT[j - q] : -1;
+      const e = a + TEX * 12;
+      for (let q = 0; q < 4; q++) this.data[e + q] = (l.flowS[j - q] ?? 0) * (l.parent ? 1 : 1e4);
+    }
+    for (const l of o.paint) {
+      const a = ((l.id % TEX) + Math.floor(l.id / TEX) * 4 * TEX) * 4;
+      const up = l.parent!;
+      const at = Math.round((l.slot / up.length) * (up.taper.length - 1));
+      const c = a + 2 * TEX * 4;
+      this.data[c] = up.parent ? girthAt(o, up, t) * slim * up.taper[Math.max(0, Math.min(up.taper.length - 1, at))] : 1e3;
+      this.data[c + 1] = this.lit.get(l) ?? 0;
+    }
+    this.limbTex!.needsUpdate = true;
+    const f = frameAt(o, t);
+    if (f !== this.frame) {
+      this.frame = f;
+      for (const { attr, leaves } of this.life) {
+        leaves.forEach((l, i) => {
+          const k = upto(l.touchFrames, f);
+          attr.setZ(i, k > 0 ? o.frameTime[l.touchFrames[k]] : -1);
+        });
+        attr.needsUpdate = true;
+      }
+      for (const { attr, leaves } of this.touch) {
+        leaves.forEach((l, i) => attr.setX(i, touchesAt(l, f)));
+        attr.needsUpdate = true;
+      }
+    }
+    const r = this.renderer;
+    const [main, painted, g1, g2] = this.targets;
+    this.u.uShadow.value = this.bare;
+    r.setRenderTarget(this.shadow);
+    r.clear();
+    r.render(this.tree, this.sun);
+    this.u.uShadow.value = this.shadow.depthTexture;
+    r.setRenderTarget(main);
+    r.clear();
+    this.pass(this.sky, main);
+    r.render(this.tree, this.camera);
+    r.render(this.world, this.camera);
+    // Brush strokes scale with the picture, not with the screen's pixels.
+    const dab = Math.max(1, main.height / 1500);
+    this.brush.uniforms.uImage.value = main.texture;
+    this.brush.uniforms.uPixel.value.set(dab / main.width, dab / main.height);
+    this.pass(this.brush, painted);
+    this.glow.uniforms.uImage.value = painted.texture;
+    this.glow.uniforms.uCut.value = this.cut;
+    this.glow.uniforms.uStep.value.set(1 / g1.width, 0);
+    this.pass(this.glow, g1);
+    this.glow.uniforms.uImage.value = g1.texture;
+    this.glow.uniforms.uCut.value = 0;
+    this.glow.uniforms.uStep.value.set(0, 1 / g1.height);
+    this.pass(this.glow, g2);
+    this.final.uniforms.uImage.value = painted.texture;
+    this.final.uniforms.uGlow.value = g2.texture;
+    this.pass(this.final, null);
+  }
+  private pass(m: THREE.Material, to: THREE.WebGLRenderTarget | null) {
+    this.quad.material = m as never;
+    this.renderer.setRenderTarget(to);
+    this.renderer.render(this.quadScene, this.camera);
+  }
+  dispose() {
+    [...this.targets, ...this.panorama, this.shadow].forEach((t) => t.dispose());
+    this.renderer.dispose();
+  }
+}
+
+/** `n` leaf sprays spread through a ball, thicker toward its surface. */
+function sprays(n: number) {
+  const roll = dice(3 + n);
+  const pos: number[] = [], off: number[] = [], rnd: number[] = [], index: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996, r = 0.5 + 0.5 * roll() ** 0.6, w = Math.sqrt(1 - y * y) * r;
+    const k = [roll(), roll(), roll()];
+    for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      pos.push(cx, cy);
+      off.push(Math.cos(a) * w, y * r, Math.sin(a) * w);
+      rnd.push(...k);
+    }
+    index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 2));
+  g.setAttribute("aOff", new THREE.Float32BufferAttribute(off, 3));
+  g.setAttribute("aRnd", new THREE.Float32BufferAttribute(rnd, 3));
+  g.setIndex(index);
+  return g;
+}
+
+/** A round paper lantern with a cord, one unit in radius. */
+function lantern() {
+  const side = [[0.03, 4.6], [0.03, 1.12], [0.36, 1.12], [0.4, 0.96]];
+  for (let i = 1; i < 14; i++) {
+    const a = 0.42 + (i / 14) * (Math.PI - 0.84);
+    side.push([Math.sin(a), Math.cos(a) * 1.05]);
+  }
+  side.push([0.4, -0.96], [0.36, -1.12], [0, -1.12]);
+  return new THREE.LatheGeometry(side.reverse().map(([x, y]) => new THREE.Vector2(x, y)), 18);
+}

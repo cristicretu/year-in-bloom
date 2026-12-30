@@ -1,5 +1,5 @@
 import { frameAt, type Organism } from "../engine/organism";
-import { homeCamera, Sculpture, type Camera, type Target } from "../engine/sculpture";
+import { homeCamera, Scene, type Camera, type Target } from "../engine/scene";
 import type { Mode } from "../engine/theme";
 
 export interface Hover { target: Target; x: number; y: number }
@@ -17,15 +17,20 @@ export class Player {
   time = 0;
   playing = false;
   speed = 1;
-  private art: Sculpture;
+  private art: Scene;
   private w = 1;
   private h = 1;
   private cam: Camera = homeCamera();
   private goal: Camera = homeCamera();
+  private idle = 0;
+  /** Seconds since the last commit landed, so late leaves still reach the ground. */
+  private after = 0;
   private turned = 0;
   private away = false;
   private dirty = true;
   private raf = 0;
+  /** Set while a video records, so the recording has the graphics card to itself. */
+  resting = false;
   private last = 0;
   private focus: Target | null = null;
   private dim = 0;
@@ -36,7 +41,7 @@ export class Player {
   private resize: ResizeObserver;
 
   constructor(private canvas: HTMLCanvasElement, private on: Events) {
-    this.art = new Sculpture(canvas);
+    this.art = new Scene(canvas);
     this.resize = new ResizeObserver(() => this.measure());
     this.resize.observe(canvas);
     this.measure();
@@ -78,7 +83,7 @@ export class Player {
     this.dirty = true;
   }
   setMode(m: Mode) { this.art.setMode(m); this.dirty = true; }
-  get view(): Camera { return { ...this.cam }; }
+  get view(): Camera { return { ...this.cam, yaw: this.cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }; }
   setPlaying(on: boolean) {
     if (!this.organism) return;
     if (on && this.time >= this.organism.duration) this.time = 0;
@@ -100,7 +105,7 @@ export class Player {
     this.seek(i === o.frameTime.length - 1 ? o.duration : o.frameTime[i + 1] - 0.004);
   }
   home() {
-    this.goal = { ...homeCamera(), yaw: this.goal.yaw };
+    this.goal = homeCamera();
     this.turned = 0;
     this.dirty = true;
   }
@@ -113,6 +118,7 @@ export class Player {
     this.raf = requestAnimationFrame(this.loop);
     const dt = Math.min(0.1, (now - this.last) / 1000 || 0);
     this.last = now;
+    if (this.resting) return;
     const o = this.organism;
     if (!o) return;
     if (this.playing) {
@@ -123,11 +129,10 @@ export class Player {
       }
       this.dirty = true;
     }
-    // A slow turn shows the form is solid. It holds still while something is inspected.
-    if (!this.focus && !this.pointers.size && !calm()) {
-      const v = dt * (this.playing ? 0.1 : 0.05);
-      this.goal.yaw += v;
-      this.cam.yaw += v;
+    this.after = this.time >= o.duration ? Math.min(8, this.after + dt) : 0;
+    // The viewer drifts a little to either side, as if standing there. It holds still while something is inspected.
+    if (!calm()) {
+      if (!this.focus && !this.pointers.size) this.idle += dt;
       this.dirty = true;
     }
     const { cam, goal } = this;
@@ -150,8 +155,8 @@ export class Player {
     }
     if (!this.dirty) return;
     this.dirty = false;
-    this.art.aim(this.time, cam, this.inset());
-    this.art.render(this.time);
+    this.art.aim(this.time, { ...cam, yaw: cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }, this.inset());
+    this.art.render(this.time + (calm() ? (this.time >= o.duration ? 8 : 0) : this.after), calm() ? 8 : now / 1000);
     if (this.playing && this.cursor && !this.pointers.size) this.probe();
     this.on.tick(this.time, frameAt(o, this.time));
   };
@@ -177,7 +182,7 @@ export class Player {
   }
   private zoomAt(x: number, y: number, factor: number) {
     const g = this.goal;
-    const zoom = Math.max(0.6, Math.min(14, g.zoom * factor));
+    const zoom = Math.max(0.55, Math.min(6, g.zoom * factor));
     const f = zoom / g.zoom;
     const cx = (x - this.w / 2) / this.h, cy = (y - this.h / 2) / this.h;
     g.panX = cx - (cx - g.panX) * f;
@@ -186,7 +191,7 @@ export class Player {
   }
   private spin(dx: number, dy: number) {
     this.goal.yaw -= dx * 0.0055;
-    this.goal.pitch = Math.max(-1.35, Math.min(1.35, this.goal.pitch + dy * 0.0045));
+    this.goal.pitch = Math.max(-0.12, Math.min(1.2, this.goal.pitch + dy * 0.0045));
     this.turned += (Math.abs(dx) + Math.abs(dy)) * 0.005;
   }
   private down = (e: PointerEvent) => {

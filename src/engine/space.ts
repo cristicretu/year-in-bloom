@@ -1,11 +1,15 @@
 /**
- * Embeds an organism in three dimensions.
+ * Embeds an organism in three dimensions, as a tree standing on a hill.
+ *
+ * A bole carries every top-level directory. Files at the repo root are not part
+ * of the crown: they grow as flowers around the foot.
  *
  * Buds spiral around their limb by the golden angle, in order of birth, the way
  * leaves do on a stem. Each limb then picks the direction with the most room.
  */
 import { Vector3 } from "three";
 import type { Leaf, Limb, Organism } from "./organism";
+import { land } from "./land";
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const UP = new Vector3(0, 1, 0);
@@ -27,6 +31,10 @@ export interface Space {
   longest: number;
   center: Vector3;
   radius: number;
+  /** Height of the bole when fully grown. The crown is stored relative to its top. */
+  bole: number;
+  /** Files at the repo root, stored in world space. */
+  flowers: Set<Leaf>;
   /** 0 open air, 1 buried, for ambient occlusion. */
   crowd(x: number, y: number, z: number): number;
 }
@@ -67,9 +75,11 @@ export function embed(o: Organism): Space {
     return sum;
   };
   const R = 9 * Math.cbrt(o.leaves.length) + 30;
+  const bole = R * 0.36;
+  const flowers = new Set<Leaf>();
   let longest = 1;
 
-  const lengthOf = (l: Limb) => l.length * (l.twig ? 0.85 : 0.66);
+  const lengthOf = (l: Limb) => l.length * (l.twig ? 0.85 : 0.5);
   const walk = (limb: Limb, from: Vector3, along: Vector3, want: Vector3, base: number): LimbPath => {
     const n = Math.max(4, Math.min(64, Math.ceil(lengthOf(limb) / (limb.twig ? 3 : 2.4)) + 1));
     const ds = lengthOf(limb) / (n - 1);
@@ -80,7 +90,7 @@ export function embed(o: Organism): Space {
     // Limbs reach outward from the axis as much as up, which opens the crown.
     const pull = new Vector3(from.x, 0, from.z).normalize().addScaledVector(UP, 0.7).normalize();
     const lead = Math.min(0.5, 7 / Math.max(1, lengthOf(limb)));
-    const turn = (limb.twig ? 0.5 : 1.9) * Math.min(1.4, 0.5 + lengthOf(limb) / 90);
+    const turn = (limb.twig ? 0.5 : 1.5) * Math.min(1.4, 0.5 + lengthOf(limb) / 90);
     const hand = limb.depth % 2 ? 1 : -1;
     let bud = 0;
     let left = limb.weight;
@@ -139,16 +149,28 @@ export function embed(o: Organism): Space {
   const queue: { limb: Limb; from: Vector3; along: Vector3; want: Vector3; base: number }[] = [];
   top.forEach((limb, i) => {
     const u = (i + 0.5) / Math.max(1, top.length);
-    const polar = i === 0 ? 0.42 + spread * 0.3 : 0.75 + (0.55 + spread * 0.75) * u;
+    const polar = i === 0 ? 0.3 + spread * 0.45 : 0.75 + 0.5 * u;
     const want = tilt(UP, polar, i * GOLDEN);
-    queue.push({ limb, from: new Vector3(), along: want.clone(), want, base: 0 });
+    queue.push({ limb, from: new Vector3(), along: want.clone(), want, base: bole });
   });
   root.buds.flatMap((b) => (b.leaf ? [b.leaf] : [])).forEach((leaf, i, list) => {
-    const u = (i + 0.5) / list.length;
-    const polar = spread > 0.85 && !top.length ? Math.acos(1 - 2 * u) : Math.PI - 0.15 - 1.0 * Math.sqrt(u);
-    const out = tilt(UP, polar, i * GOLDEN);
-    setLeaf(leaf, new Vector3(), UP.clone().negate(), out, 10 + leaf.len * 1.3, 0, top.length ? 0.35 : 1);
+    // Many flowers share a bed as wide as the crown's shade.
+    const r = R * (0.13 + 0.5 * Math.sqrt((i + 0.5) / Math.max(24, list.length)));
+    const a = i * GOLDEN + 0.4;
+    const base = new Vector3(Math.cos(a) * r, 0, Math.sin(a) * r);
+    const out = tilt(UP, 0.22, i * 1.7);
+    leaves.set(leaf, { base, ctrl: base.clone().addScaledVector(UP, R * 0.03), tip: base.clone().addScaledVector(out, R * (0.052 + 0.02 * ((i * 7) % 5) / 5)), dist: r });
+    flowers.add(leaf);
   });
+
+  const n = 14;
+  const trunk: LimbPath = { p: new Float32Array(n * 3), t: new Float32Array(n * 3), d: new Float32Array(n), n };
+  for (let i = 0; i < n; i++) {
+    trunk.p[i * 3 + 1] = (bole * i) / (n - 1);
+    trunk.t[i * 3 + 1] = 1;
+    trunk.d[i] = trunk.p[i * 3 + 1];
+  }
+  limbs.set(root, trunk);
 
   while (queue.length) {
     // Heaviest first, so the great limbs claim their space before twigs fill in.
@@ -171,11 +193,11 @@ export function embed(o: Organism): Space {
         for (const f of [0.4, 0.7, 1, 1.25]) {
           const x = from.x + dir.x * crown * f, y = from.y + dir.y * crown * f, z = from.z + dir.z * crown * f;
           cost += look(x, y, z) * 1.1;
-          const r = Math.hypot(x, y - R * 0.5 * (1 - spread), z) / R;
-          cost += r * r * 0.16;
+          const r = Math.hypot(x, (y - R * 0.25) * 1.6, z) / R;
+          cost += r * r * 1.7;
           // Lean away from where the weight already is.
           cost += ((x * mass.x + z * mass.z) / (R * R)) * 1.6;
-          if (y < -4) cost += (1 - spread) * 1.4;
+          if (y < -bole * 0.25) cost += 1.6;
         }
         if (Math.acos(Math.max(-1, Math.min(1, along.dot(dir)))) > opening + 0.7) cost += 2;
         if (cost < least) {
@@ -207,12 +229,35 @@ export function embed(o: Organism): Space {
     });
   }
 
+  // One long chain of directories would make a pole. Ease such a crown wider and lower.
+  const mean = new Vector3(), vary = new Vector3();
+  const tips = [...leaves].filter(([l]) => !flowers.has(l)).map(([, p]) => p.tip);
+  for (const t of tips) mean.addScaledVector(t, 1 / tips.length);
+  for (const t of tips) vary.add(t.clone().sub(mean).multiply(t.clone().sub(mean)));
+  const tall = tips.length ? Math.max(1, Math.min(2.8, 1.1 * Math.sqrt((2 * vary.y) / Math.max(1e-6, vary.x + vary.z)))) : 1;
+  const ease = new Vector3(tall ** 0.6, tall ** -0.4, tall ** 0.6);
+  for (const [l, p] of limbs) {
+    if (l === root) continue;
+    for (let i = 0; i < p.n; i++) {
+      new Vector3().fromArray(p.p, i * 3).multiply(ease).toArray(p.p, i * 3);
+      new Vector3().fromArray(p.t, i * 3).multiply(ease).normalize().toArray(p.t, i * 3);
+    }
+  }
+  for (const [l, p] of leaves) if (!flowers.has(l)) for (const v of new Set([p.base, p.ctrl, p.tip])) v.multiply(ease);
+  const density = (x: number, y: number, z: number) => look(x / ease.x, y / ease.y, z / ease.z);
+
   const lo = new Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
-  for (const l of leaves.values()) { lo.min(l.tip); hi.max(l.tip); }
+  for (const [l, p] of leaves) if (!flowers.has(l)) { lo.min(p.tip); hi.max(p.tip); }
+  if (lo.x > hi.x) { lo.set(-R / 3, 0, -R / 3); hi.set(R / 3, R / 3, R / 3); }
   const center = lo.clone().add(hi).multiplyScalar(0.5);
   let radius = 1;
-  for (const l of leaves.values()) radius = Math.max(radius, l.tip.distanceTo(center));
-  const typical = [...leaves.values()].map((l) => look(l.tip.x, l.tip.y, l.tip.z)).sort((a, b) => a - b);
+  for (const [l, p] of leaves) if (!flowers.has(l)) radius = Math.max(radius, p.tip.distanceTo(center));
+  for (const l of flowers) {
+    const p = leaves.get(l)!;
+    const y = land(p.base.x, p.base.z, radius);
+    for (const v of [p.base, p.ctrl, p.tip]) v.y += y;
+  }
+  const typical = [...leaves.values()].map((l) => density(l.tip.x, l.tip.y, l.tip.z)).sort((a, b) => a - b);
   const dense = Math.max(4, typical[Math.floor(typical.length * 0.9)] * 1.5);
-  return { limbs, leaves, longest, center, radius, crowd: (x, y, z) => Math.min(1, look(x, y, z) / dense) };
+  return { limbs, leaves, longest, center, radius, bole, flowers, crowd: (x, y, z) => Math.min(1, density(x, y, z) / dense) };
 }

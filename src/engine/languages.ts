@@ -1,55 +1,52 @@
-export type Form = "disc" | "ring" | "seed" | "star" | "dot";
 export interface Language {
   name: string;
-  /** Pigment on paper, then on obsidian. */
-  light: string;
-  dark: string;
-  form: Form;
+  /** The colour of this language's leaves. */
+  tint: string;
 }
 
-const L = (name: string, light: string, dark: string, form: Form): Language => ({ name, light, dark, form });
+const L = (name: string, tint: string): Language => ({ name, tint });
 
-const rust = L("Rust", "#b23a1e", "#e0694a", "disc");
-const ts = L("TypeScript", "#23479b", "#7f9fe6", "disc");
-const js = L("JavaScript", "#b07a12", "#dcae52", "disc");
-const swift = L("Swift", "#c4621a", "#ec9553", "disc");
-const python = L("Python", "#2f6275", "#7fb3c6", "disc");
-const go = L("Go", "#2b7a78", "#74bdb8", "disc");
-const c = L("C", "#2c5480", "#6b9bd1", "disc");
-const cpp = L("C++", "#6b3f4e", "#c28fa1", "disc");
-const docs = L("Docs", "#62794f", "#a5bd8f", "seed");
-const shell = L("Shell", "#7d6f2c", "#c2b26a", "disc");
-const build = L("Build", "#6b5344", "#b89c8a", "dot");
-const image = L("Images", "#8d6580", "#bf97b1", "ring");
-const data = L("Data", "#6d7f8f", "#93a6b7", "dot");
-const css = L("CSS", "#8f3a57", "#d5839e", "star");
-const shader = L("Shaders", "#1f6b4c", "#6fc09b", "star");
-const other = L("Other", "#57564f", "#a19f96", "dot");
+const rust = L("Rust", "#e2603f");
+const ts = L("TypeScript", "#7c97ea");
+const js = L("JavaScript", "#efb93e");
+const swift = L("Swift", "#f39343");
+const python = L("Python", "#5fb0c4");
+const go = L("Go", "#74bdb8");
+const c = L("C", "#6b9bd1");
+const cpp = L("C++", "#c28fa1");
+const docs = L("Docs", "#8fc466");
+const shell = L("Shell", "#c9bb55");
+const build = L("Build", "#b89c8a");
+const image = L("Images", "#eda6c4");
+const data = L("Data", "#a3b6e3");
+const css = L("CSS", "#e8789f");
+const shader = L("Shaders", "#6fc09b");
+const other = L("Other", "#a9b07c");
 
 const byExt: Record<string, Language> = {
   rs: rust, ts, tsx: ts, mts: ts, cts: ts, js, jsx: js, mjs: js, cjs: js, swift,
   py: python, pyi: python, ipynb: python, go, c, h: c, cc: cpp, cpp, cxx: cpp, hpp: cpp, hh: cpp,
-  m: L("Objective-C", "#3f5f86", "#90aed2", "disc"), mm: cpp,
-  odin: L("Odin", "#2d5f8f", "#84b2dd", "disc"),
-  zig: L("Zig", "#b8741a", "#e5ac5c", "disc"),
-  svelte: L("Svelte", "#c24a26", "#ec8160", "disc"),
-  vue: L("Vue", "#3f7d5a", "#82c29f", "disc"),
-  astro: L("Astro", "#a4502f", "#dd8f70", "disc"),
-  rb: L("Ruby", "#8e2430", "#d9737e", "disc"),
-  java: L("Java", "#8a4b22", "#cd9067", "disc"),
-  kt: L("Kotlin", "#7a4a86", "#bd92c8", "disc"),
-  cs: L("C#", "#3d6b46", "#89ba93", "disc"),
-  php: L("PHP", "#4f5a88", "#9aa5d4", "disc"),
-  ex: L("Elixir", "#5e3f6b", "#ad8bbb", "disc"), exs: L("Elixir", "#5e3f6b", "#ad8bbb", "disc"),
-  hs: L("Haskell", "#5a4f78", "#a599c6", "disc"),
-  ml: L("OCaml", "#b5651d", "#e2a067", "disc"), mli: L("OCaml", "#b5651d", "#e2a067", "disc"),
-  lua: L("Lua", "#2c4a7c", "#87a5d8", "disc"),
-  dart: L("Dart", "#25707f", "#74bccb", "disc"),
-  scala: L("Scala", "#96303a", "#db7f88", "disc"),
-  s: L("Assembly", "#5b5236", "#aca281", "disc"), asm: L("Assembly", "#5b5236", "#aca281", "disc"),
+  m: L("Objective-C", "#90aed2"), mm: cpp,
+  odin: L("Odin", "#84b2dd"),
+  zig: L("Zig", "#e5ac5c"),
+  svelte: L("Svelte", "#f0714c"),
+  vue: L("Vue", "#82c29f"),
+  astro: L("Astro", "#dd8f70"),
+  rb: L("Ruby", "#d9737e"),
+  java: L("Java", "#cd9067"),
+  kt: L("Kotlin", "#bd92c8"),
+  cs: L("C#", "#89ba93"),
+  php: L("PHP", "#9aa5d4"),
+  ex: L("Elixir", "#ad8bbb"), exs: L("Elixir", "#ad8bbb"),
+  hs: L("Haskell", "#a599c6"),
+  ml: L("OCaml", "#e2a067"), mli: L("OCaml", "#e2a067"),
+  lua: L("Lua", "#87a5d8"),
+  dart: L("Dart", "#74bccb"),
+  scala: L("Scala", "#db7f88"),
+  s: L("Assembly", "#aca281"), asm: L("Assembly", "#aca281"),
   css, scss: css, sass: css, less: css, pcss: css,
   metal: shader, glsl: shader, wgsl: shader, frag: shader, vert: shader, hlsl: shader, metallib: shader,
-  html: L("HTML", "#a3542f", "#dc946f", "ring"), htm: L("HTML", "#a3542f", "#dc946f", "ring"),
+  html: L("HTML", "#dc946f"), htm: L("HTML", "#dc946f"),
   md: docs, mdx: docs, rst: docs, txt: docs, adoc: docs,
   sh: shell, bash: shell, zsh: shell, fish: shell, ps1: shell,
   nix: build, mk: build, cmake: build, gradle: build, bzl: build, bazel: build, kbuild: build,

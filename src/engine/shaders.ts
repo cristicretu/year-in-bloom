@@ -1,0 +1,517 @@
+/** Every surface in the scene is lit the same way: a warm lit tone, a cool shaded tone, a soft edge between. */
+import { Color } from "three";
+import { LAND } from "./land";
+
+export const TEX = 256;
+/** A hex colour as a linear GLSL vec3. */
+const c = (hex: string) => {
+  const k = new Color(hex);
+  return `vec3(${k.r.toFixed(4)}, ${k.g.toFixed(4)}, ${k.b.toFixed(4)})`;
+};
+
+const NOISE = /* glsl */ `
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.28 + noise(p * 4.3 + 3.1) * 0.17; }
+`;
+
+const COMMON = /* glsl */ `
+precision highp float; precision highp sampler2D;
+uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze;
+uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
+uniform mat4 viewMatrix, projectionMatrix, uShadowMat;
+uniform sampler2D uShadow;
+${NOISE}
+${LAND}
+float wave(float t0, float d) {
+  float x = uSpeed * (uTime - t0) - d;
+  float on = step(0.0, x) * step(0.0, t0);
+  return on * (exp(-x / (uSpeed * 0.10)) + 0.22 * exp(-x / (uSpeed * 0.34)));
+}
+/** Slow gusts that cross the hill, shared by grass, leaves and lanterns. */
+float gust(vec2 p) { return noise(p / uScale * 1.7 - vec2(uClock * 0.42, uClock * 0.16)); }
+float sunlit(vec3 w) {
+  vec3 q = (uShadowMat * vec4(w, 1.0)).xyz * 0.5 + 0.5;
+  if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) return 1.0;
+  float s = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float r = sqrt((float(i) + 0.5) / 6.0) * 0.0032, a = float(i) * 2.39996;
+    s += step(q.z - 0.0025, texture(uShadow, q.xy + vec2(cos(a), sin(a)) * r).r);
+  }
+  return s / 6.0;
+}
+float clouds(vec2 p) { return smoothstep(0.42, 0.62, fbm(p / uScale * 0.55 - vec2(uClock * 0.03, 0.0))); }
+vec3 tone(vec3 base, float lit, float drain) {
+  // Moonlight drains colour toward blue.
+  base = mix(base, dot(base, vec3(0.3, 0.55, 0.15)) * vec3(0.72, 0.95, 1.3), uNight * drain);
+  return base * mix(uShade, uLit, lit);
+}
+vec3 tone(vec3 base, float lit) { return tone(base, lit, 0.42); }
+/** Scenery thins out rather than standing between the viewer and the tree. */
+float aside(vec3 p) { return smoothstep(0.7, 1.0, distance(p, uEye) / length(uEye)); }
+vec3 air(vec3 col, float z) { return mix(col, uAir, (1.0 - exp(-max(0.0, z - uHaze) / (uScale * 13.0))) * 0.92); }
+/** The lanterns warm whatever is near the tree at night. */
+vec3 warmth(vec3 base, vec3 w) { vec2 d = w.xz / uScale; return base * vec3(1.0, 0.5, 0.17) * uNight * 0.3 * exp(-dot(d, d) * 2.6); }
+vec3 meadow(vec2 p) {
+  vec2 u = p / uScale;
+  float a = fbm(u * 1.3 + 4.0), b = noise(u * 7.0), d = fbm(u * 0.35 - 2.0);
+  vec3 g = mix(${c("#4f9440")}, ${c("#8cc64c")}, smoothstep(0.25, 0.72, a));
+  g = mix(g, ${c("#c2d95f")}, smoothstep(0.52, 0.8, d) * 0.65);
+  return g * (0.9 + 0.2 * b);
+}
+float trodden(vec2 p) { return 1.0 - smoothstep(0.045, 0.075, path(p) + (noise(p / uScale * 22.0) - 0.5) * 0.035); }
+`;
+
+export const LIMB_VERT = /* glsl */ `
+${COMMON}
+uniform sampler2D uLimbs;
+in vec3 aCenter; in vec3 aSide; in vec4 aData; in float aRing; in vec3 aTan;
+out vec3 vN, vW; out float vGlow, vDead, vTurn, vFocus, vR;
+void main() {
+  int id = int(aData.x);
+  ivec2 at = ivec2(id % ${TEX}, (id / ${TEX}) * 4);
+  vec4 a = texelFetch(uLimbs, at, 0), p = texelFetch(uLimbs, at + ivec2(0, 1), 0);
+  vec4 e = texelFetch(uLimbs, at + ivec2(0, 2), 0), far = texelFetch(uLimbs, at + ivec2(0, 3), 0);
+  float s = aData.y, reach = a.x;
+  float point = step(0.001, reach) * sqrt(clamp((reach - s + 0.02) / (a.w + 0.02), 0.0, 1.0)); // a.w: how much of the tip still tapers
+  float own = max(0.26, a.y * aData.z);
+  // Leave the parent at the parent's width, then settle to our own.
+  float bole = 1.0 - step(0.5, float(id));
+  float r = mix(mix(min(e.x, own * 1.25), own, bole), own, smoothstep(0.0, max(4.0, e.x * 3.0), s)) * point * (1.0 - 0.45 * a.z);
+  vFocus = step(0.001, e.y) * (1.0 - smoothstep(e.y, e.y + 1.0 + r, s));
+  // Ribs: bark follows the vessels underneath.
+  float deep = 0.13 * smoothstep(0.5, 2.6, r), turn = aRing * 5.0 + s * 0.05;
+  float ribs = 1.0 - deep + deep * abs(cos(turn * 0.5)) * 2.0;
+  vec3 mid = aCenter + vec3(0.0, uLift, 0.0);
+  if (bole > 0.5) { mid = vec3(aCenter.x, aCenter.y * (uLift + 2.0) / uBole - 1.0, aCenter.z); ribs *= 1.0 + 0.28 * exp(-aCenter.y / uBole * 7.0) * cos(aRing * 5.0); }
+  vec3 w = mid + aSide * r * ribs;
+  float slope = -deep * 5.0 * sin(turn * 0.5) * sign(cos(turn * 0.5));
+  vN = normalize(aSide * ribs - aTan * slope); vTurn = turn; vW = w; vDead = a.z; vR = r;
+  float d = aData.w;
+  // Light leaves the limb at the last fork the commit used.
+  vec4 g = vec4(wave(p.x, d), wave(p.y, d), wave(p.z, d), wave(p.w, d)) * (1.0 - smoothstep(far, far + 1.0 + r, vec4(s)));
+  vGlow = max(max(g.x, g.y), max(g.z, g.w)) * mix(1.0, 0.38, bole); // every commit passes here, so the trunk only warms
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+export const LIMB_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vN, vW; in float vGlow, vDead, vTurn, vFocus, vR; out vec4 o;
+void main() {
+  vec3 n = normalize(vN), v = normalize(uEye - vW);
+  float big = smoothstep(0.6, 2.6, vR);
+  float seam = pow(1.0 - abs(cos(vTurn * 0.5)), 3.0) * big;
+  float mottle = noise(vec2(vTurn * 1.7, vW.y * 0.35 + vW.x * 0.2));
+  vec3 base = mix(${c("#7a5238")}, ${c("#b08358")}, mottle) * (1.0 - 0.6 * seam);
+  base = mix(base, ${c("#8a8f58")}, smoothstep(0.6, 0.8, mottle) * big * 0.45);
+  base = mix(base, ${c("#8d8478")}, vDead * 0.7);
+  float lit = smoothstep(0.38, 0.62, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW + n * 1.2);
+  vec3 col = tone(base, lit) + warmth(base, vW);
+  col += uPulse * vGlow * (0.25 + 0.9 * pow(max(0.0, dot(n, v)), 1.4)) * (1.0 - 0.5 * seam);
+  col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))) * 0.75, uDim * (1.0 - vFocus) * 0.6);
+  col += uPulse * uDim * vFocus * 0.22;
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
+}`;
+
+export const STEM_VERT = /* glsl */ `
+${COMMON}
+in vec3 position; in vec3 iBase, iCtrl, iTip; in vec4 iLife; in vec2 iKind; in float iFocus;
+out vec3 vN, vW; out float vGlow, vDead, vFocus, vGreen;
+void main() {
+  float g = 1.0 - pow(1.0 - clamp((uTime - iLife.x) / 1.05, 0.0, 1.0), 3.0);
+  float u = position.y * g;
+  vec3 p = mix(mix(iBase, iCtrl, u), mix(iCtrl, iTip, u), u);
+  vec3 t = normalize(mix(iCtrl - iBase, iTip - iCtrl, u) + 1e-5);
+  vec3 a = normalize(cross(t, abs(t.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0))), b = cross(t, a);
+  vDead = clamp((uTime - iLife.y) / 1.4, 0.0, 1.0);
+  float r = mix(0.34, 0.16, position.y) * iKind.y * step(0.001, g) * (1.0 - 0.6 * vDead);
+  if (iLife.x < -10.0) r *= aside(iTip); // a hillside tree, not a file
+  vN = a * position.x + b * position.z;
+  vW = p + vN * r + vec3(0.0, uLift * iKind.x, 0.0); vFocus = iFocus; vGreen = 1.0 - iKind.x;
+  vGlow = wave(iLife.z, iLife.w - (1.0 - position.y) * distance(iBase, iTip));
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+export const STEM_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vN, vW; in float vGlow, vDead, vFocus, vGreen; out vec4 o;
+void main() {
+  vec3 base = mix(mix(${c("#8a6242")}, ${c("#5f9a45")}, vGreen), ${c("#8d8478")}, vDead * 0.7);
+  vec3 n = normalize(vN);
+  vec3 col = tone(base, smoothstep(0.35, 0.65, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW)) + warmth(base, vW) + uPulse * vGlow * 1.2;
+  col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))) * 0.75, uDim * (1.0 - vFocus) * 0.6);
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
+}`;
+
+/** One instance is one file: a puff of leaf sprays that always face the eye, lit as if it were round. */
+export const LEAF_VERT = /* glsl */ `
+${COMMON}
+in vec2 position; in vec3 aOff; in vec3 aRnd;
+in vec3 iTip, iColor; in vec4 iLife; in vec3 iKind; in float iTouch, iFocus;
+out vec2 vUv; out vec3 vN, vW, vC; out float vGlow, vFocus, vTone;
+void main() {
+  float age = clamp((uTime - iLife.x - 0.35 - aRnd.x * 0.6) / 0.95, 0.0, 1.0);
+  float g = 1.0 - pow(1.0 - age, 3.0); g *= 1.0 + 0.18 * sin(age * 3.14159);
+  float hit = uTime - iLife.z - iLife.w / uSpeed;
+  float kick = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.6);
+  float near = mix(aside(iTip), 1.0, iKind.x);
+  float R = near * iKind.y * (1.0 + 0.1 * log2(1.0 + iTouch)) * (1.0 + 0.14 * kick) * (1.0 - 0.42 * uDim * (1.0 - iFocus) * iKind.x);
+  float turn = iKind.z * 6.2832, cs = cos(turn), sn = sin(turn);
+  vec3 off = vec3(aOff.x * cs - aOff.z * sn, aOff.y * 0.86, aOff.x * sn + aOff.z * cs);
+  vec3 mid = iTip + vec3(0.0, uLift * iKind.x, 0.0);
+  vec3 p = mid + off * R * g;
+  float blow = gust(p.xz + p.y * 0.4) - 0.35;
+  p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uClock * 2.3 + aRnd.y * 40.0), cos(uClock * 1.9 + aRnd.x * 40.0), 0.0) * R * 0.035;
+  // Deleted files let go: leaves drift down and stay in the grass.
+  float fall = max(0.0, uTime - iLife.y - aRnd.y * 1.3);
+  float rest = land(p.xz);
+  float k = clamp(fall / (1.6 + aRnd.z * 1.8), 0.0, 1.0);
+  float down = k * k * (3.0 - 2.0 * k);
+  p.x += (aRnd.z - 0.3) * uScale * 0.8 * down + sin(fall * 2.6 + aRnd.x * 6.0) * 2.2 * k * (1.0 - k) * 4.0;
+  p.z += (aRnd.x - 0.5) * uScale * 0.8 * down;
+  p.y = mix(p.y, land(p.xz) + uScale * 0.02 + aRnd.x * 0.3, down);
+  float size = R * (0.5 + 0.34 * aRnd.z) * g * (1.0 - 0.5 * down) * (1.0 - step(0.3, aRnd.y) * smoothstep(0.75, 1.0, k));
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  right = normalize(mix(right, vec3(1, 0, 0), down)); up = normalize(mix(up, vec3(0, 0.25, -1), down));
+  float roll = aRnd.x * 6.2832 + blow * 0.7 + fall * (1.0 - k) * 3.0;
+  vec2 q = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * position;
+  p += (right * q.x + up * q.y) * size;
+  vUv = position * 0.5 + 0.5;
+  vN = normalize(normalize(off + 1e-4) * 0.75 + normalize(mid - uCrown + 1e-4) * 0.62 * iKind.x + vec3(0.0, 0.2, 0.0));
+  vN = mix(vN, vec3(0, 1, 0), down);
+  vW = p; vC = mix(iColor, iColor * vec3(0.78, 0.62, 0.5), down); vGlow = kick; vTone = aRnd.y;
+  vFocus = max(iFocus, 1.0 - iKind.x);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+export const LEAF_FRAG = /* glsl */ `
+${COMMON}
+uniform sampler2D uSpray;
+in vec2 vUv; in vec3 vN, vW, vC; in float vGlow, vFocus, vTone; out vec4 o;
+void main() {
+  vec4 t = texture(uSpray, vUv);
+  if (t.a < 0.42) discard;
+  vec3 n = normalize(vN);
+  float form = dot(n, uSun) * 0.5 + 0.5 + (t.r - 0.62) * 0.55 + (vTone - 0.5) * 0.26;
+  float shadow = sunlit(vW + n * 2.4);
+  float lit = smoothstep(0.42, 0.74, form) * mix(0.25, 1.0, shadow);
+  // Three washes: a deep one inside, the leaf's own, and a sunlit one that leans yellow.
+  vec3 deep = vC * vC * 0.55 + vC * vec3(0.1, 0.12, 0.2);
+  vec3 sun = mix(vC, vC * vec3(1.06, 1.12, 0.8) + vec3(0.08, 0.075, 0.02), 0.75);
+  vec3 base = mix(deep, vC, smoothstep(0.26, 0.62, form));
+  base = mix(base, sun, smoothstep(0.62, 0.86, form) * shadow);
+  vec3 col = tone(base, max(lit, 0.22), 0.24) + warmth(vC, vW) * 0.9;
+  // Sun through the leaves, seen from the shaded side.
+  col += vC * uLit * 0.3 * pow(max(0.0, dot(normalize(vW - uEye), uSun)), 3.0) * shadow;
+  col += (uPulse * 0.45 + vC * 0.8) * vGlow;
+  col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))) * 0.75, uDim * (1.0 - vFocus) * 0.7);
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
+}`;
+
+/** Paper lanterns on the files that changed most. */
+export const LAMP_VERT = /* glsl */ `
+${COMMON}
+in vec3 position, normal; in vec3 iTip; in vec4 iLife; in float iTouch, iNeed, iFocus;
+out vec3 vN, vW, vL; out float vGlow, vOn;
+void main() {
+  float hit = uTime - iLife.z - iLife.w / uSpeed;
+  vGlow = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.0);
+  float grown = step(iNeed, iTouch) * (1.0 - clamp((uTime - iLife.y) / 1.0, 0.0, 1.0));
+  vec3 hang = iTip + vec3(0.0, uLift - 9.0, 0.0);
+  float swing = (gust(hang.xz) - 0.4) * 0.5 + 0.06 * sin(uClock * 1.7 + iTip.x);
+  vec3 p = position * 2.1 * (uScale / 110.0 * 0.5 + 0.6) * grown;
+  float drop = p.y - 4.4;
+  p.x += -drop * swing; vL = position; vN = normal; vW = hang + p; vOn = grown;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+export const LAMP_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vN, vW, vL; in float vGlow, vOn; out vec4 o;
+void main() {
+  if (vOn < 0.01) discard;
+  vec3 v = normalize(uEye - vW), n = normalize(vN);
+  float paper = step(abs(vL.y), 0.98);
+  float rib = 0.5 + 0.5 * cos(vL.y * 22.0);
+  vec3 base = mix(${c("#4a3024")}, ${c("#fff0cf")} * (0.86 + 0.14 * rib), paper);
+  vec3 col = tone(base, smoothstep(0.35, 0.65, dot(n, uSun) * 0.5 + 0.5));
+  float core = 0.35 + 0.9 * pow(max(0.0, dot(n, v)), 1.3);
+  col += paper * vec3(1.0, 0.52, 0.17) * core * (uNight * 1.9 + vGlow * 1.2 + (1.0 - uNight) * 0.16) * (0.94 + 0.06 * sin(uClock * 5.0 + vW.x));
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
+}`;
+
+export const LAND_VERT = /* glsl */ `
+${COMMON}
+in vec3 position; out vec3 vW, vN;
+void main() {
+  vec2 p = position.xz * uScale; float e = uScale * 0.02 * (1.0 + length(position.xz) * 0.3), y = land(p);
+  vN = normalize(vec3(y - land(p + vec2(e, 0)), e, y - land(p + vec2(0, e))));
+  vW = vec3(p.x, y, p.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+export const LAND_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vW, vN; out vec4 o;
+void main() {
+  vec3 base = meadow(vW.xz) * 0.86;
+  base = mix(base, ${c("#d9bd86")} * (0.85 + 0.3 * noise(vW.xz / uScale * 30.0)), trodden(vW.xz));
+  float lit = smoothstep(0.3, 0.75, dot(normalize(vN), uSun)) * sunlit(vW) * (1.0 - 0.62 * clouds(vW.xz));
+  o = vec4(air(tone(base, lit) + warmth(base, vW), distance(uEye, vW)), 1.0);
+}`;
+
+export const GRASS_VERT = /* glsl */ `
+${COMMON}
+in vec2 position; in vec3 iPos; in vec4 iRnd; out vec3 vCol;
+void main() {
+  float h = position.y, H = uScale * 0.043 * iRnd.y;
+  float g = gust(iPos.xz), a = iRnd.x * 6.2832;
+  vec2 side = vec2(cos(a), sin(a));
+  vec2 lean = (vec2(-side.y, side.x) * (iRnd.w - 0.4) * 0.7 + vec2(1.0, 0.4) * (g * 1.1 - 0.1) + 0.05 * sin(uClock * 3.0 + iRnd.z * 30.0)) * h * h * H;
+  vec3 p = iPos + vec3(side.x * position.x * H * 0.085 + lean.x, h * H * (1.0 - 0.25 * g * h), side.y * position.x * H * 0.085 + lean.y);
+  vec3 base = meadow(iPos.xz) * (0.72 + 0.52 * h) * (0.88 + 0.24 * iRnd.z);
+  base += ${c("#e6ee8c")} * smoothstep(0.55, 0.85, g) * h * 0.34;
+  float lit = sunlit(iPos + vec3(0.0, H * 0.5, 0.0)) * (1.0 - 0.62 * clouds(iPos.xz)) * 0.92;
+  vCol = air(tone(base, lit) + warmth(base, p) * (0.5 + 0.6 * h), distance(uEye, p));
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+export const FLAT_FRAG = /* glsl */ `precision highp float; in vec3 vCol; out vec4 o; void main() { o = vec4(vCol, 1.0); }`;
+
+/** Wild flowers, and the larger ones that are files at the repo root. */
+export const FLOWER_VERT = /* glsl */ `
+${COMMON}
+in vec2 position; in vec3 iTip, iColor; in vec4 iLife; in vec3 iKind; in float iFocus;
+out vec2 vP; out vec3 vC, vW; out float vGlow, vFocus, vSeed;
+void main() {
+  float g = 1.0 - pow(1.0 - clamp((uTime - iLife.x - 0.7) / 0.8, 0.0, 1.0), 3.0);
+  float hit = uTime - iLife.z; vGlow = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.6);
+  float gone = clamp((uTime - iLife.y) / 1.2, 0.0, 1.0);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  float size = iKind.y * g * (1.0 - gone) * (1.0 + 0.2 * vGlow);
+  vW = iTip + vec3(1.0, 0.0, 0.4) * (gust(iTip.xz) - 0.35) * uScale * 0.012 * iKind.x + (right * position.x + up * position.y * 0.86) * size;
+  vP = position; vC = iColor; vFocus = iFocus; vSeed = iKind.z;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+export const FLOWER_FRAG = /* glsl */ `
+${COMMON}
+in vec2 vP; in vec3 vC, vW; in float vGlow, vFocus, vSeed; out vec4 o;
+void main() {
+  float r = length(vP), a = atan(vP.y, vP.x) + vSeed * 6.0;
+  float edge = 0.62 + 0.34 * abs(cos(a * 2.5));
+  if (r > edge) discard;
+  vec3 base = r < 0.26 ? mix(${c("#f3b431")}, ${c("#c97a1e")}, smoothstep(0.1, 0.26, r)) : vC * (0.78 + 0.34 * smoothstep(0.2, 0.9, r));
+  vec3 col = tone(base, sunlit(vW) * 0.95 * (1.0 - 0.5 * clouds(vW.xz))) + warmth(base, vW) + (uPulse * 0.5 + vC * 0.5) * vGlow;
+  col = mix(col, vec3(dot(col, vec3(0.3, 0.6, 0.1))) * 0.75, uDim * (1.0 - vFocus) * 0.6);
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
+}`;
+
+export const HOUSE_VERT = /* glsl */ `
+${COMMON}
+in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp;
+void main() { vW = position; vN = normal; vC = color; vLamp = aLamp; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`;
+export const HOUSE_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vW, vN, vC; in float vLamp; out vec4 o;
+void main() {
+  vec3 base = vC * (0.9 + 0.2 * noise(vW.xy * 90.0 / uScale + vW.z * 40.0 / uScale));
+  vec3 col = tone(base, smoothstep(0.42, 0.6, dot(normalize(vN), uSun) * 0.5 + 0.5));
+  col = air(col, distance(uEye, vW));
+  col = mix(col, vec3(1.0, 0.6, 0.22) * mix(0.75, 1.9, uNight), vLamp * mix(0.45, 1.0, uNight));
+  o = vec4(col, 1.0);
+}`;
+
+export const SMOKE_VERT = /* glsl */ `
+${COMMON}
+uniform vec3 uFlue; in vec2 position; in float iId; out vec2 vP; out float vA;
+void main() {
+  float k = fract(iId / 12.0 + uClock * 0.045);
+  vec3 p = uFlue + vec3(k * k * 0.42 + 0.05 * sin(k * 9.0 + iId), k * 0.62, 0.12 * k) * uScale;
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  p += (right * position.x + up * position.y) * uScale * (0.018 + 0.085 * k);
+  vP = position; vA = smoothstep(0.0, 0.1, k) * (1.0 - k) * 0.5;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+export const SMOKE_FRAG = /* glsl */ `
+${COMMON}
+in vec2 vP; in float vA; out vec4 o;
+void main() { float a = vA * smoothstep(1.0, 0.35, length(vP)); o = vec4(mix(vec3(0.92, 0.93, 0.95), vec3(0.1, 0.13, 0.22), uNight), a); }`;
+
+/** Pollen in the sun, fireflies after dark. */
+export const MOTE_VERT = /* glsl */ `
+${COMMON}
+in vec2 position; in vec4 iRnd; out vec2 vP; out float vA;
+void main() {
+  float a = iRnd.x * 6.2832, r = sqrt(iRnd.y) * 1.5, t = uClock * (0.12 + 0.1 * iRnd.z);
+  vec2 g = vec2(cos(a), sin(a)) * r + vec2(sin(t * 2.1 + iRnd.w * 9.0), cos(t * 1.7 + iRnd.z * 9.0)) * 0.14;
+  float y = 0.05 + iRnd.z * mix(1.3, 0.5, uNight) + 0.05 * sin(t * 5.0 + iRnd.x * 20.0);
+  vec3 p = vec3(g.x, 0.0, g.y) * uScale; p.y = land(p.xz) + y * uScale;
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  p += (right * position.x + up * position.y) * uScale * mix(0.0055, 0.017, uNight) * min(1.0, distance(p, uEye) / uScale);
+  vP = position; vA = mix(0.55, pow(0.5 + 0.5 * sin(uClock * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), uNight);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+export const MOTE_FRAG = /* glsl */ `
+${COMMON}
+in vec2 vP; in float vA; out vec4 o;
+void main() {
+  float r = length(vP); if (r > 1.0) discard;
+  float day = smoothstep(1.0, 0.4, r) * 0.7, night = exp(-r * r * 26.0) * 3.0 + 0.26 * (1.0 - r) * (1.0 - r);
+  o = vec4(mix(vec3(1.0, 0.98, 0.86), vec3(1.0, 0.86, 0.3), uNight), mix(day, night, uNight) * vA);
+}`;
+
+export const QUAD_VERT = /* glsl */ `in vec3 position; out vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+/** Cumulus, painted once into a panorama. Billows come from cells, so edges scallop like cauliflower. */
+export const CLOUD_FRAG = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 o;
+uniform float uNight, uLayer; uniform vec2 uSpan;
+${NOISE}
+float wrap(vec2 p, float n) { p.x = mod(p.x, n); return hash(p + uLayer * 17.0); }
+float rolling(vec2 p, float n) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wrap(i, n), wrap(i + vec2(1, 0), n), f.x), mix(wrap(i + vec2(0, 1), n), wrap(i + vec2(1, 1), n), f.x), f.y);
+}
+float billow(vec2 p, float n) {
+  vec2 i = floor(p), f = fract(p); float sum = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+    vec2 g = vec2(x, y), q = i + g;
+    vec2 at = g + vec2(wrap(q, n), wrap(q + 41.0, n)) * 0.8 - f;
+    sum += exp(-7.0 * dot(at, at) / (0.6 + 0.6 * wrap(q + 73.0, n)));
+  }
+  return clamp(1.0 + log(sum + 1e-4) / 7.0, 0.0, 1.0); // lobes melt into each other instead of creasing
+}
+/** Height of cloud above the paper; below zero is sky. Fine lobes shape the edge; coarse ones carry the light. */
+float body(vec2 uv, float fine) {
+  float el = uv.y * 6.2832;
+  vec2 w = uv + (vec2(rolling(uv * 90.0, 90.0), rolling(uv * 90.0 + 30.5, 90.0)) - 0.5) * 0.006;
+  float p = billow(w * 46.0, 46.0) * 0.46 + billow(w * 112.0, 112.0) * 0.3 + (billow(w * 260.0, 260.0) * 0.16 + billow(w * 560.0, 560.0) * 0.08) * fine;
+  if (uLayer < 0.5) {
+    // Towers standing on the horizon, with open sky between.
+    float tower = rolling(vec2(uv.x * 9.0, 3.0), 9.0) * 0.62 + rolling(vec2(uv.x * 26.0, 8.0), 26.0) * 0.38;
+    float top = 0.03 + 0.27 * smoothstep(0.36, 0.78, tower);
+    return (top - el) * 4.4 + (p - 0.58) * 1.15;
+  }
+  // Loose clouds with flat undersides.
+  float lane = floor(el / 0.15), y = fract(el / 0.15);
+  float patchy = rolling(vec2(uv.x * 17.0, lane * 5.0 + 1.0), 17.0) * 0.7 + rolling(vec2(uv.x * 43.0, lane * 9.0 + 4.0), 43.0) * 0.3;
+  float arch = 1.0 - abs(y - 0.3) / mix(0.2, 0.62, step(0.3, y));
+  return (patchy - 0.7) * 3.0 + arch * 0.7 - 0.5 + (p - 0.55) * 0.9 - smoothstep(0.9, 1.15, el) - (1.0 - smoothstep(0.16, 0.24, el));
+}
+void main() {
+  vec2 uv = vec2(vUv.x, mix(uSpan.x, uSpan.y, vUv.y) / 6.2832);
+  float a = smoothstep(0.0, 0.05, body(uv, 1.0));
+  if (a <= 0.0) { o = vec4(0.0); return; }
+  float el = uv.y * 6.2832, e = 0.0012, h = body(uv, 0.25);
+  vec2 slope = vec2(h - body(uv + vec2(e, 0.0), 0.25), h - body(uv + vec2(0.0, e), 0.25)) / e * 0.0034;
+  float lit = dot(normalize(vec3(slope, 0.55)), normalize(vec3(0.6, 0.72, 0.35)));
+  // Thin near the crown and thick below, so tops glow and undersides settle into blue.
+  lit = lit * 0.75 + 0.42 * exp(-max(0.0, h) * 1.5) - 0.08;
+  vec3 shade = ${c("#9dbbe0")}, mid = ${c("#d9e5f4")}, sun = ${c("#fffbf2")};
+  vec3 day = mix(shade, mid, smoothstep(-0.15, 0.3, lit)); day = mix(day, sun, smoothstep(0.25, 0.6, lit));
+  day = mix(day, ${c("#d7ebf3")}, (1.0 - smoothstep(0.02, 0.14, el)) * 0.75);
+  vec3 dusk = mix(${c("#22305f")}, ${c("#3c4f88")}, smoothstep(-0.1, 0.35, lit)); dusk = mix(dusk, ${c("#8496cd")}, smoothstep(0.4, 0.8, lit) * 0.7);
+  dusk = mix(dusk, ${c("#33497f")}, (1.0 - smoothstep(0.02, 0.14, el)) * 0.75);
+  o = vec4(mix(day, dusk, uNight), a);
+}`;
+
+export const SKY_FRAG = /* glsl */ `
+precision highp float; in vec2 vUv; out vec4 o;
+uniform vec3 uRight, uUp, uAhead, uDisc, uAir; uniform float uNight, uClock; uniform vec2 uSpan; uniform sampler2D uBank, uLoose;
+${NOISE}
+vec4 layer(sampler2D s, float az, float el, float drift) {
+  float y = (el - uSpan.x) / (uSpan.y - uSpan.x);
+  // Explicit gradients keep the seam behind the viewer from smearing.
+  vec2 uv = vec2(az / 6.2832 + drift, y), d = vec2(0.00004);
+  return textureGrad(s, vec2(fract(uv.x), clamp(y, 0.0, 1.0)), vec2(d.x, 0), vec2(0, d.y)) * step(0.0, y) * (1.0 - smoothstep(0.9, 1.0, y));
+}
+float ridge(vec2 d, float f, float seed) { return noise(d * f + seed) * 0.6 + noise(d * f * 2.3 + seed * 2.0) * 0.27 + noise(d * f * 5.7 + seed) * 0.13; }
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  vec3 r = normalize(uAhead + uRight * p.x + uUp * p.y);
+  float el = asin(clamp(r.y, -1.0, 1.0)), az = atan(r.x, -r.z) + 3.14159;
+  vec2 d = normalize(r.xz);
+  vec3 day = mix(${c("#d3eef2")}, ${c("#8fd0ee")}, smoothstep(0.0, 0.2, el)); day = mix(day, ${c("#3f97dd")}, smoothstep(0.12, 0.62, el)); day = mix(day, ${c("#2a72c4")}, smoothstep(0.55, 1.3, el));
+  vec3 night = mix(${c("#46639b")}, ${c("#22346b")}, smoothstep(0.0, 0.25, el)); night = mix(night, ${c("#101b42")}, smoothstep(0.15, 0.75, el));
+  vec3 col = mix(day, night, uNight);
+  float s = max(0.0, dot(r, uDisc)), moon = acos(clamp(s, 0.0, 1.0));
+  col += mix(vec3(1.0, 0.9, 0.62) * 0.2 * pow(s, 6.0), vec3(0.4, 0.5, 0.8) * 0.22 * pow(s, 14.0), uNight);
+  if (uNight > 0.5) {
+    vec2 g = vec2(az * cos(el), el) * 95.0, i = floor(g); float h = hash(i);
+    vec2 q = fract(g) - 0.5 - (vec2(hash(i + 3.0), hash(i + 9.0)) - 0.5) * 0.6;
+    float big = hash(i + 21.0);
+    col += step(0.8, h) * vec3(0.85, 0.92, 1.0) * smoothstep(0.05 + 0.1 * big * big, 0.0, length(q)) * (0.6 + 0.4 * sin(uClock * (1.0 + 2.0 * h) + h * 90.0)) * smoothstep(0.03, 0.3, el) * (0.5 + big);
+  }
+  vec4 loose = layer(uLoose, az, el, uClock * 0.00042), bank = layer(uBank, az, el, uClock * 0.00018);
+  col = mix(col, bank.rgb, bank.a);
+  if (uNight > 0.5) {
+    col = mix(col, ${c("#ffeebd")} * 1.02 * (0.86 + 0.14 * noise(r.xy * 60.0)), smoothstep(0.029, 0.0278, moon));
+    col += vec3(0.5, 0.6, 0.85) * 0.3 * exp(-moon * 9.0);
+  }
+  col = mix(col, loose.rgb, loose.a);
+  // Three ranges, each paler with distance.
+  for (int i = 0; i < 3; i++) {
+    float k = float(i), top = mix(0.078, 0.022, k / 2.0) * pow(ridge(d, 3.4 + k * 2.6, 4.0 + k * 9.0), 1.5) * mix(2.5, 2.9, k / 2.0);
+    vec3 far = mix(mix(${c("#a5cfe6")}, ${c("#73b096")}, k / 2.0), mix(${c("#33477d")}, ${c("#1d3358")}, k / 2.0), uNight);
+    far = mix(uAir, far, 0.45 + 0.55 * smoothstep(-0.02, top, el));
+    far *= 0.95 + 0.1 * noise(vec2(az * 60.0, el * 90.0));
+    col = mix(col, far, smoothstep(top + 0.0012, top - 0.0012, el));
+  }
+  o = vec4(col, 1.0);
+}`;
+
+/**
+ * The brush. Around each pixel, four overlapping quarters are averaged and the calmest one wins,
+ * which lays colour down in flat dabs while keeping edges. (Kuwahara's filter.)
+ */
+export const BRUSH_FRAG = /* glsl */ `
+precision highp float; precision highp sampler2D;
+uniform sampler2D uImage; uniform vec2 uPixel; in vec2 vUv; out vec4 o;
+void main() {
+  vec3 m[4]; vec3 s[4];
+  for (int i = 0; i < 4; i++) { m[i] = vec3(0.0); s[i] = vec3(0.0); }
+  float n = 0.0;
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    if (x * x + y * y > 12) continue; // a round brush
+    if (x <= 0 && y <= 0) n += 1.0;
+    vec3 c = min(texture(uImage, vUv + vec2(x, y) * uPixel).rgb, vec3(4.0)), q = c * c;
+    if (x <= 0 && y <= 0) { m[0] += c; s[0] += q; }
+    if (x >= 0 && y <= 0) { m[1] += c; s[1] += q; }
+    if (x <= 0 && y >= 0) { m[2] += c; s[2] += q; }
+    if (x >= 0 && y >= 0) { m[3] += c; s[3] += q; }
+  }
+  vec3 sum = vec3(0.0); float w = 0.0;
+  for (int i = 0; i < 4; i++) {
+    m[i] /= n; vec3 v = abs(s[i] / n - m[i] * m[i]);
+    float k = 1.0 / (1.0 + pow(900.0 * (v.r + v.g + v.b), 3.0));
+    k += 1e-5; sum += m[i] * k; w += k;
+  }
+  o = vec4(sum / w, 1.0);
+}`;
+export const GLOW_FRAG = /* glsl */ `
+precision highp float; precision highp sampler2D;
+uniform sampler2D uImage; uniform vec2 uStep; uniform float uCut; in vec2 vUv; out vec4 o;
+void main() {
+  vec3 sum = vec3(0.0); float w = 0.0;
+  for (int i = -9; i <= 9; i++) {
+    float k = exp(-float(i * i) / 32.0);
+    vec3 s = texture(uImage, vUv + uStep * float(i)).rgb;
+    float top = max(s.r, max(s.g, s.b));
+    sum += s * max(0.0, top - uCut) / max(top, 1e-4) * k; w += k; // cut by brightness, keep the hue
+  }
+  o = vec4(sum / w, 1.0);
+}`;
+export const FINAL_FRAG = /* glsl */ `
+precision highp float; precision highp sampler2D;
+uniform sampler2D uImage, uGlow; uniform float uBloom, uNight; uniform vec2 uSize; in vec2 vUv; out vec4 o;
+${NOISE}
+void main() {
+  vec3 col = texture(uImage, vUv).rgb + texture(uGlow, vUv).rgb * uBloom;
+  // Soft shoulder, so highlights turn to cream instead of clipping.
+  col = mix(col, 1.0 - exp(-col * 1.25), smoothstep(0.95, 2.0, col));
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  col = mix(col, smoothstep(0.0, 1.0, col), 0.16);
+  vec2 g = gl_FragCoord.xy / uSize.y * 1000.0;
+  float tooth = noise(g * 0.9) * 0.6 + noise(g * 0.31) * 0.4 - 0.5;
+  col *= 1.0 + tooth * 0.045;
+  vec2 q = vUv - 0.5; col *= 1.0 - dot(q, q) * mix(0.16, 0.5, uNight);
+  col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+  o = vec4(col, 1.0);
+}`;

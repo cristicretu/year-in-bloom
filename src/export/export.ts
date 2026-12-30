@@ -1,5 +1,7 @@
 import { frameAt, type Organism } from "../engine/organism";
-import { homeCamera, Sculpture, type Camera } from "../engine/sculpture";
+import { Sound } from "../engine/sound";
+import { voiceOf } from "../engine/voice";
+import { homeCamera, Scene, type Camera } from "../engine/scene";
 import { themes, type Mode, type Theme } from "../engine/theme";
 import { formatCount, formatDate, formatRange, languageCounter, plural, topShares, type Share } from "../engine/summary";
 
@@ -16,10 +18,21 @@ function fit(ctx: Ctx, text: string, x: number, y: number, size: number, weight:
   ctx.fillText(text, x, y);
 }
 
+/** A little mist along the foot of the picture, and a halo on the text, so captions read over grass and flowers. */
+function mist(ctx: Ctx, theme: Theme, size: number) {
+  const g = ctx.createLinearGradient(0, size * 0.72, 0, size);
+  g.addColorStop(0, `${theme.paper}00`);
+  g.addColorStop(1, `${theme.paper}80`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, size * 0.72, size, size * 0.28);
+  ctx.shadowColor = theme.paper;
+  ctx.shadowBlur = size * 0.009;
+}
+
 /** Language swatches, right-aligned, stacked upward from `bottom`. */
 function legend(ctx: Ctx, shares: Share[], theme: Theme, right: number, bottom: number, size: number, limit: number) {
   const { top, rest, total } = topShares(shares, limit);
-  const rows = top.map((s) => ({ name: s.lang.name, color: theme.pigment(s.lang), share: s.count / total }));
+  const rows = top.map((s) => ({ name: s.lang.name, color: s.lang.tint, share: s.count / total }));
   if (rest > 0) rows.push({ name: "Other", color: theme.soft, share: rest / total });
   ctx.font = `400 ${size}px ${FONT}`;
   const line = size * 1.62;
@@ -36,16 +49,19 @@ function legend(ctx: Ctx, shares: Share[], theme: Theme, right: number, bottom: 
     ctx.fillText(r.name, x, y);
     ctx.fillStyle = r.color;
     ctx.beginPath();
-    ctx.arc(x - size * 0.75, y - size * 0.34, size * 0.24, 0, Math.PI * 2);
+    ctx.arc(x - size * 0.75, y - size * 0.34, size * 0.3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.lineWidth = size * 0.09;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
   });
   ctx.textAlign = "left";
 }
 
-/** A separate sculpture at export size, so the one on screen is untouched. */
+/** A separate scene at export size, so the one on screen is untouched. */
 function studio(o: Organism, mode: Mode, size: number) {
   const canvas = document.createElement("canvas");
-  const art = new Sculpture(canvas);
+  const art = new Scene(canvas);
   art.setSize(size, size);
   art.setMode(mode);
   art.show(o);
@@ -61,9 +77,9 @@ export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise
   canvas.width = canvas.height = S;
   const ctx = canvas.getContext("2d", { alpha: false })!;
   const { art, canvas: shot } = studio(o, mode, S);
-  // Same angle as on screen, but always the whole specimen.
+  // Same angle as on screen, but always the whole tree.
   art.aim(o.duration, { ...homeCamera(), yaw: view.yaw, pitch: view.pitch }, { top: 0.05, bottom: 0.2 });
-  art.render(o.duration);
+  art.render(o.duration + 8, 8);
   ctx.drawImage(shot, 0, 0);
   art.dispose();
   art.renderer.forceContextLoss(); // browsers allow only a few live contexts
@@ -71,6 +87,7 @@ export async function makePoster(o: Organism, mode: Mode, view: Camera): Promise
   const last = data.frames[data.frames.length - 1];
   const [owner, name] = data.repo.split("/");
   const bottom = S - M;
+  mist(ctx, theme, S);
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = theme.soft;
   fit(ctx, owner, M, bottom - 190, 42, 400, 1240);
@@ -87,13 +104,13 @@ export async function posterBlob(o: Organism, mode: Mode, view: Camera): Promise
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("empty"))), "image/png"));
 }
 
-const FORMATS = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1.42E01F", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+const FORMATS = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.640028,opus", "video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1.42E01F", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp9", "video/webm"];
 export const videoFormat = () =>
   typeof MediaRecorder === "undefined" ? undefined : FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
 
 /** Replays the whole history into a 1080 square recording, in real time. */
 export async function recordVideo(
-  o: Organism, mode: Mode, view: Camera, progress: (u: number) => void, signal: AbortSignal,
+  o: Organism, mode: Mode, view: Camera, loud: boolean, progress: (u: number) => void, signal: AbortSignal,
 ): Promise<{ blob: Blob; ext: string }> {
   const type = videoFormat();
   if (!type) throw new Error("unsupported");
@@ -112,15 +129,22 @@ export async function recordVideo(
   const hold = 3;
 
   let langsFrame = -1;
+  let heard = 0;
+  let fading = false;
   let shares: Share[] = [];
+  const sound = loud ? new Sound(true) : null;
   const { art, canvas: shot } = studio(o, mode, S);
   const paint = (t: number, seconds: number) => {
-    art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 2.4 + (seconds / (length + hold)) * 2.4 }, { top: 0.04, bottom: 0.21 });
-    art.render(t);
+    art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 0.42 + (seconds / (length + hold)) * 0.6 }, { top: 0.04, bottom: 0.21 });
+    art.render(t + Math.max(0, seconds - length), seconds + 8);
+    ctx.shadowBlur = 0;
     ctx.drawImage(shot, 0, 0);
+    mist(ctx, theme, S);
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
+    if (i !== heard) sound?.commit(...voiceOf(o, i));
+    heard = i;
     ctx.fillStyle = theme.ink;
     fit(ctx, data.repo, M, S - M - 68, 34, 600, 620);
     ctx.fillStyle = theme.soft;
@@ -135,6 +159,11 @@ export async function recordVideo(
 
   paint(0, 0);
   const stream = canvas.captureStream(60);
+  if (sound) {
+    sound.setMode(mode);
+    await sound.start();
+    sound.stream!.getAudioTracks().forEach((t) => stream.addTrack(t));
+  }
   const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10_000_000 });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -151,6 +180,10 @@ export async function recordVideo(
       clock += Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
       if (signal.aborted || clock >= length + hold) return done();
+      if (!fading && clock > length + hold - 1.5) {
+        fading = true;
+        sound?.stop(0.35);
+      }
       paint(Math.min(1, clock / length) * o.duration, clock);
       progress(clock / (length + hold));
       requestAnimationFrame(step);
@@ -158,6 +191,7 @@ export async function recordVideo(
     requestAnimationFrame(step);
   });
   rec.stop();
+  sound?.close();
   await stopped;
   art.dispose();
   art.renderer.forceContextLoss(); // browsers allow only a few live contexts

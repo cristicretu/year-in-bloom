@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { load, presets } from "../data/load";
 import { LoadError } from "../data/github";
 import { grow, touchesAt, upto, type Organism } from "../engine/organism";
+import { Sound } from "../engine/sound";
 import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, languageCounter, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
+import { voiceOf } from "../engine/voice";
 import { Player, type Hover } from "./player";
 
 const TOKEN_KEY = "github-token";
+const QUIET_KEY = "quiet";
 const SPEEDS = [0.5, 1, 2];
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -23,7 +26,7 @@ export function App() {
 
   const [organism, setOrganism] = useState<Organism | null>(null);
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<Mode>("dark");
+  const [mode, setMode] = useState<Mode>("light");
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [away, setAway] = useState(false);
@@ -42,6 +45,35 @@ export function App() {
   const count = useMemo(() => organism && languageCounter(organism.data), [organism]);
   const countRef = useRef(count);
   countRef.current = count;
+  // Browsers only allow sound after a click or key, so it begins with the first one.
+  const [loud, setLoud] = useState(() => localStorage.getItem(QUIET_KEY) !== "1");
+  const [heard, setHeard] = useState(false);
+  const sound = useRef<Sound | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const hush = recording !== null;
+  useEffect(() => {
+    if (!loud || heard) return;
+    const begin = () => setHeard(true);
+    addEventListener("pointerup", begin);
+    addEventListener("keydown", begin);
+    return () => { removeEventListener("pointerup", begin); removeEventListener("keydown", begin); };
+  }, [loud, heard]);
+  useEffect(() => {
+    if (!heard || !loud || hush) return;
+    const s = (sound.current ??= new Sound());
+    s.setMode(modeRef.current);
+    void s.start();
+    const hide = () => (document.hidden ? s.stop() : void s.start());
+    document.addEventListener("visibilitychange", hide);
+    return () => { document.removeEventListener("visibilitychange", hide); s.stop(); };
+  }, [heard, loud, hush]);
+  const toggleSound = () => {
+    const on = !(loud && heard);
+    setLoud(on);
+    setHeard(on || heard);
+    localStorage.setItem(QUIET_KEY, on ? "0" : "1");
+  };
   const playingRef = useRef(playing);
   playingRef.current = playing;
 
@@ -57,6 +89,7 @@ export function App() {
       range.current.style.setProperty("--at", `${(time / o.duration) * 100}%`);
     }
     if (frame !== frameRef.current) {
+      if (playingRef.current) sound.current?.commit(...voiceOf(o, frame));
       frameRef.current = frame;
       const total = (o.data.startsLate ? "~" : "") + formatCount(o.data.commits);
       counter.current!.textContent = `${f.gap || o.data.startsLate ? "~" : ""}${formatCount(f.n).padStart(formatCount(o.data.commits).length, "0")} / ${total}`;
@@ -85,6 +118,7 @@ export function App() {
 
   useEffect(() => {
     player.current?.setMode(mode);
+    sound.current?.setMode(mode);
     document.documentElement.dataset.mode = mode;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themes[mode].paper);
   }, [mode]);
@@ -174,12 +208,14 @@ export function App() {
     player.current!.setPlaying(false);
     setError("");
     setRecording(0);
+    player.current!.resting = true;
     try {
-      const { blob, ext } = await recordVideo(organism!, mode, player.current!.view, setRecording, control.signal);
+      const { blob, ext } = await recordVideo(organism!, mode, player.current!.view, loud, setRecording, control.signal);
       save(blob, fileName(ext));
     } catch {
       if (!control.signal.aborted) setError("The video couldn't be recorded. Try again, or save the poster.");
     } finally {
+      if (player.current) player.current.resting = false;
       setRecording(null);
     }
   };
@@ -191,7 +227,7 @@ export function App() {
   return (
     <main data-away={away || undefined}>
       <canvas ref={canvas} className="stage" role="img"
-        aria-label={organism ? `${organism.data.repo} grown as a branching glass specimen` : "Loading"} />
+        aria-label={organism ? `${organism.data.repo} grown as a tree on a hill` : "Loading"} />
 
       <header>
         <div className="source">
@@ -225,7 +261,8 @@ export function App() {
             <>
               <button onClick={() => void poster()} disabled={!organism || saving}>Save poster</button>
               {videoFormat() && <button onClick={() => void video()} disabled={!organism}>Record video</button>}
-              <button onClick={() => setMode(mode === "light" ? "dark" : "light")}>{mode === "light" ? "Dark" : "Light"}</button>
+              <button onClick={toggleSound} aria-pressed={loud && heard}>{loud && heard ? "Sound off" : "Sound on"}</button>
+              <button onClick={() => setMode(mode === "light" ? "dark" : "light")}>{mode === "light" ? "Night" : "Day"}</button>
             </>
           ) : (
             <>
@@ -248,7 +285,7 @@ export function App() {
             <ul>
               {top.map((s) => (
                 <li key={s.lang.name}>
-                  <i style={{ background: themes[mode].pigment(s.lang) }} />{s.lang.name}<b>{formatCount(s.count)}</b>
+                  <i style={{ background: s.lang.tint }} />{s.lang.name}<b>{formatCount(s.count)}</b>
                 </li>
               ))}
               {rest > 0 && <li><i style={{ background: themes[mode].soft }} />Other<b>{formatCount(rest)}</b></li>}
@@ -283,7 +320,7 @@ export function App() {
         )}
       </footer>
 
-      {hover && organism && <Specimen hover={hover} organism={organism} frame={Math.max(0, frameRef.current)} />}
+      {hover && organism && <Details hover={hover} organism={organism} frame={Math.max(0, frameRef.current)} />}
     </main>
   );
 }
@@ -306,7 +343,7 @@ function Churn({ organism, mode }: { organism: Organism; mode: Mode }) {
   );
 }
 
-function Specimen({ hover, organism, frame }: { hover: Hover; organism: Organism; frame: number }) {
+function Details({ hover, organism, frame }: { hover: Hover; organism: Organism; frame: number }) {
   const { data } = organism;
   const { leaf, limb } = hover.target;
   const right = hover.x > innerWidth - 360;
