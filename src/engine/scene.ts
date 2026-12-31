@@ -67,7 +67,7 @@ export class Scene {
   private u: Record<string, THREE.IUniform> = {
     uTime: { value: 0 }, uSpeed: { value: 1 }, uDim: { value: 0 }, uScale: { value: 1 }, uLift: { value: 0 }, uBole: { value: 1 }, uNight: { value: 0 },
     uClock: { value: 0 }, uHaze: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Vector3() }, uShade: { value: new THREE.Vector3() },
-    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uGrow: { value: 1 }, uShare: { value: 1 },
+    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uGrow: { value: 1 }, uPop: { value: 0 }, uShare: { value: 1 },
     uShadow: { value: this.bare }, uShadowMat: { value: new THREE.Matrix4() }, uLimbs: { value: null }, uSpray: { value: spray(15, 34) }, uFlue: { value: new THREE.Vector3() },
     /** Where the sun or moon hangs. The moon is seen ahead while its light falls from the side, as a painter would cheat it. */
     uDisc: { value: new THREE.Vector3() },
@@ -213,6 +213,11 @@ export class Scene {
     }
     this.stands.forEach((d) => d.tex?.dispose());
     this.garden = garden;
+    this.beats.clear();
+    garden.beats.forEach((list, i) => list.forEach(({ tree, first }) => {
+      const own = this.beats.get(tree) ?? this.beats.set(tree, { at: [], first: [] }).get(tree)!;
+      own.at.push(garden.story.frameTime[i]); own.first.push(first);
+    }));
     this.frame = -1;
     this.day = -1;
     this.life = [];
@@ -238,7 +243,7 @@ export class Scene {
       for (const [l, p] of space.leaves) if (!space.flowers.has(l)) { top = Math.max(top, p.tip.y); wide = Math.max(wide, Math.hypot(p.tip.x, p.tip.z)); }
       const mine = (value: unknown) => ({ value });
       const u = {
-        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uGrow: mine(1), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
+        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uGrow: mine(1), uPop: mine(0), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
         uBark: mine([own.bark.dark, own.bark.light, own.bark.moss].map((h) => new THREE.Color(h))), uBands: mine(own.bark.bands),
       };
       return { o, space, form, skin: body?.skin, place: own, at: u.uRoot.value as THREE.Vector3, born: grove ? o.limbs[0].start : 0, u, data: new Float32Array(0), tex: null as unknown as THREE.DataTexture, girth: (radius * 0.046) / o.girth, puff, top: top + puff, wide: wide + puff * 0.7 };
@@ -372,7 +377,7 @@ export class Scene {
   /** The town and what carries it. */
   private buildKeep(town: Lot[]) {
     const k = keepOf(town, this.unit, this.place, this.camera.aspect), root = k.at.clone(), { season } = this.place;
-    const u: Record<string, THREE.IUniform> = { ...this.u, uRoot: { value: root }, uGrow: { value: 0 }, uLift: { value: 0 }, uPick: { value: new THREE.Vector4(0, 0, 0, 0) }, uCrown: { value: new THREE.Vector3() } };
+    const u: Record<string, THREE.IUniform> = { ...this.u, uRoot: { value: root }, uGrow: { value: 0 }, uPop: { value: 0 }, uLift: { value: 0 }, uPick: { value: new THREE.Vector4(0, 0, 0, 0) }, uCrown: { value: new THREE.Vector3() } };
     this.add(this.tree, k.solid, raw(S.TOWN_VERT, S.HOUSE_FRAG, u, { side: THREE.DoubleSide }));
     const leaves = this.instanced(sprays(24), k.sprigs, {
       iTip: [3, (p) => p.tip.toArray()], iColor: [3, (p) => new THREE.Color(p.tint ?? season.bushes[p.color]).offsetHSL(0, 0, (p.seed - 0.5) * 0.07).toArray()], iLife: [4, (p) => [p.born, 1e6, -1, 0]], iKind: [3, (p) => [1, p.size, p.seed]], iTouch: [1, () => [1]], iFocus: [1, () => [1]],
@@ -399,6 +404,7 @@ export class Scene {
     if (!this.keep) return;
     const { k, root, u, flues } = this.keep, clock = this.u.uClock.value as number, g = this.kept(t);
     root.copy(k.at);
+    u.uPop.value = 0.3 * this.pop(-1, t);
     if (k.hold === "isle") root.y += Math.sin(clock * 0.42) * this.unit * 0.035;
     u.uGrow.value = g * (k.hold === "giant" ? 1 + 0.007 * Math.sin(clock * 0.9) : 1);
     u.uCrown.value.copy(root).setY(root.y + (k.hold === "giant" ? 0.25 : -0.6) * k.wide * g);
@@ -688,6 +694,17 @@ export class Scene {
     return space.bole * (0.34 + 0.66 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow)) * u * u * (3 - 2 * u);
   }
 
+  /** How far one is stretched by the last time it showed itself: down a little, up, and settling. */
+  private pop(tree: number, t: number) {
+    const list = this.beats.get(tree);
+    if (!list || this.calm) return 0;
+    const i = upto(list.at, t);
+    const x = i < 0 ? 9 : t - list.at[i];
+    return x > 1.4 ? 0 : (list.first[i] ? 0.3 : 0.17) * Math.exp(-x * 4.2) * -Math.sin(x * 15);
+  }
+  private beats = new Map<number, { at: number[]; first: boolean[] }>();
+  private calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   /** How grown a creature or a balloon is. Trees do this with their limbs. */
   private size({ o, skin }: Stand, t: number) {
     return skin ? 0.5 + 0.5 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow) : 1;
@@ -743,6 +760,8 @@ export class Scene {
     const { o, data, born, u } = stand;
     u.uLift.value = this.lift(stand, t);
     u.uGrow.value = this.size(stand, t);
+    // Small things bounce, large ones only stir.
+    u.uPop.value = this.pop(this.stands.indexOf(stand), t) * Math.min(1, (0.4 * this.unit) / stand.wide);
     if (stand.skin) return;
     // A seedling is slender: girth lags behind height for the first moments.
     const slim = stand.girth * (0.16 + 0.84 * Math.min(1, Math.max(0, t - born) / 3.2) ** 1.5);

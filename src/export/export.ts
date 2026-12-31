@@ -1,7 +1,7 @@
 import { unitOf, type Garden } from "../engine/garden";
 import { dateAt, frameAt } from "../engine/organism";
 import { Sound } from "../engine/sound";
-import { airOf, heatOf, notesOf } from "../engine/voice";
+import { airOf, heatOf, notesOf, popsOf } from "../engine/voice";
 import { homeCamera, Scene, type Camera } from "../engine/scene";
 import type { Place } from "../engine/place";
 import { themes, type Mode, type Theme } from "../engine/theme";
@@ -146,7 +146,7 @@ export async function recordVideo(
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
-    if (i !== heard) { sound?.setAir(airOf(g, place, i)); sound?.play(notesOf(g, i, (k) => art.panOf(k)), t / o.duration, heatOf(g, i)); }
+    if (i !== heard) { sound?.setAir(airOf(g, place, i)); sound?.play(notesOf(g, i, (k) => art.panOf(k)), popsOf(g, heard, i, (k) => art.panOf(k)), t / o.duration, heatOf(g, i)); }
     if (seconds >= length) sound?.rest();
     heard = i;
     ctx.fillStyle = theme.ink;
@@ -176,6 +176,7 @@ export async function recordVideo(
     rec.onstop = () => ok();
     rec.onerror = () => no(new Error("recorder"));
   });
+  heard = -1; // whatever is there on the first day is heard too
   rec.start(1000);
   await new Promise<void>((done) => {
     let clock = 0;

@@ -20,7 +20,7 @@ float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.28 + noise
 
 const COMMON = /* glsl */ `
 precision highp float; precision highp sampler2D;
-uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall, uGrow;
+uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall, uGrow, uPop;
 uniform vec3 uGrass[4]; uniform vec3 uPath;
 uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
 /** Where this tree stands. */
@@ -29,6 +29,8 @@ uniform mat4 viewMatrix, projectionMatrix, uShadowMat;
 uniform sampler2D uShadow;
 ${NOISE}
 ${LAND}
+/** Squash and stretch about the foot: above zero is taller and thinner. */
+vec3 bounce(vec3 w) { return uRoot + (w - uRoot) * vec3(1.0 - 0.55 * uPop, 1.0 + uPop, 1.0 - 0.55 * uPop); }
 float wave(float t0, float d) {
   float x = uSpeed * (uTime - t0) - d;
   float on = step(0.0, x) * step(0.0, t0);
@@ -90,7 +92,7 @@ void main() {
   float ribs = 1.0 - deep + deep * abs(cos(turn * 0.5)) * 2.0;
   vec3 mid = aCenter + vec3(0.0, uLift, 0.0);
   if (bole > 0.5) { mid = vec3(aCenter.x, aCenter.y * (uLift + 2.0) / uBole - 1.0, aCenter.z); ribs *= 1.0 + 0.28 * exp(-aCenter.y / uBole * 7.0) * cos(aRing * 5.0); }
-  vec3 w = uRoot + mid + aSide * r * ribs;
+  vec3 w = bounce(uRoot + mid + aSide * r * ribs);
   float slope = -deep * 5.0 * sin(turn * 0.5) * sign(cos(turn * 0.5));
   vN = normalize(aSide * ribs - aTan * slope); vTurn = turn; vW = w; vDead = a.z; vR = r; vS = s;
   float d = aData.w;
@@ -147,7 +149,7 @@ void main() {
   float r = mix(0.34, 0.16, position.y) * iKind.y * step(0.001, g) * (1.0 - 0.6 * vDead);
   if (iLife.x < -10.0) r *= aside(iTip); // a hillside tree, not a file
   vN = a * position.x + b * position.z;
-  vW = uRoot + p + vN * r + vec3(0.0, uLift * iKind.x, 0.0); vFocus = iFocus; vGreen = 1.0 - iKind.x;
+  vW = bounce(uRoot + p + vN * r + vec3(0.0, uLift * iKind.x, 0.0)); vFocus = iFocus; vGreen = 1.0 - iKind.x;
   vGlow = wave(iLife.z, iLife.w - (1.0 - position.y) * distance(iBase, iTip));
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
@@ -178,7 +180,7 @@ void main() {
   float R = near * uGrow * iKind.y * (1.0 + 0.1 * log2(1.0 + iTouch)) * (1.0 + 0.14 * kick) * (1.0 - 0.42 * uDim * (1.0 - iFocus) * iKind.x);
   float turn = iKind.z * 6.2832, cs = cos(turn), sn = sin(turn);
   vec3 off = vec3(aOff.x * cs - aOff.z * sn, aOff.y * 0.86, aOff.x * sn + aOff.z * cs);
-  vec3 p = mid + off * R * g;
+  vec3 p = bounce(mid + off * R * g);
   float blow = gust(p.xz + p.y * 0.4) - 0.35;
   p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uClock * 2.3 + aRnd.y * 40.0), cos(uClock * 1.9 + aRnd.x * 40.0), 0.0) * R * 0.035;
   // Deleted files let go: leaves drift down and stay in the grass.
@@ -241,7 +243,7 @@ void main() {
   float swing = (gust(hang.xz) - 0.4) * 0.5 + 0.06 * sin(uClock * 1.7 + iTip.x);
   vec3 p = position * 2.1 * (uScale / 110.0 * 0.5 + 0.6) * grown;
   float drop = p.y - 4.4;
-  p.x += -drop * swing; vL = position; vN = normal; vW = hang + p; vOn = grown;
+  p.x += -drop * swing; vL = position; vN = normal; vW = bounce(hang) + p; vOn = grown;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 export const LAMP_FRAG = /* glsl */ `
@@ -367,6 +369,7 @@ void main() {
   vec3 d = (position - aSeat.xyz) * vec3(up * (1.0 + 0.2 * sin(k * 3.14159)), up * (1.0 + 0.45 * sin(k * 3.14159)), up * (1.0 + 0.2 * sin(k * 3.14159)));
   if (abs(aLamp - 3.0) < 0.5) d.y *= mix(1.0, 0.1, step(0.965, fract(uClock * 0.23 + uRoot.x * 0.37 + uRoot.z * 0.11)));
   vW = uRoot + vec3(0.0, uLift, 0.0) + (aSeat.xyz + d) * uGrow;
+  vW = bounce(vW);
   if (abs(aLamp - 4.0) < 0.5) vW.y = max(vW.y, land(vW.xz));
   vN = normal; vC = color; vLamp = aLamp; vHot = uPick.w * step(distance(aSeat.xyz, uPick.xyz), uScale * 0.001);
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);

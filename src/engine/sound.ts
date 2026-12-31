@@ -7,8 +7,12 @@
 import type { Mode } from "./theme";
 import { songOf, type Song } from "./song";
 
-/** tink: a commit. tock: work without a name. bud: a flower. bell: a very busy day. sprout: a new tree. knock: a new house. */
-export type Strike = "tink" | "tock" | "bud" | "bell" | "sprout" | "knock";
+/** tink: a commit. tock: work without a name. bud: a flower. bell: a very busy day. */
+export type Strike = "tink" | "tock" | "bud" | "bell";
+/** Something showing itself. `voice` is its place in the choir, `home` a house going up, `small` one of the little ones. */
+export interface Pop { voice: number; first: boolean; home?: boolean; small?: boolean; pan: number }
+/** How each voice says hello, in steps up the chord from its own note. */
+const CALLS = [[0, 2], [0, 1, 3], [0, -1, 2], [0, 3], [0, 2, 1], [0, 1], [0, 0, 2]];
 export interface Note { kind: Strike; /** Steps up a five-note scale, for things under the pointer. */ step: number; /** Commits or lines, for the weight. */ size: number; /** -1 left to 1 right. */ pan: number }
 export type Drift = "pollen" | "petals" | "leaves" | "snow";
 
@@ -20,11 +24,13 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const vary = (v: number, by: number) => v * (1 + rnd(-by, by));
 const midi = (n: number) => 440 * 2 ** ((n - 69) / 12);
 
-type Tool = "piano" | "box" | "thumb" | "bass";
+type Tool = "piano" | "box" | "thumb" | "bass" | "pop";
 /** Partials as multiple, level and seconds to fade by two thirds, at middle C. */
 const TOOLS: Record<Exclude<Tool, "piano">, { parts: [number, number, number][]; long: number; attack: number }> = {
   box: { parts: [[1, 1, 0.85], [2.004, 0.22, 0.5], [3.98, 0.16, 0.16], [6.1, 0.05, 0.06]], long: 2.6, attack: 0.002 },
   thumb: { parts: [[1, 1, 0.42], [2.01, 0.12, 0.2], [5.42, 0.09, 0.05], [8.9, 0.03, 0.025]], long: 1.6, attack: 0.003 },
+  // A bubble: one round tone that slides up into its note and is gone.
+  pop: { parts: [[1, 1, 0.085], [2, 0.3, 0.03], [3, 0.12, 0.014]], long: 0.6, attack: 0.0015 },
   bass: { parts: [[1, 1, 0.95], [2, 0.32, 0.5], [3, 0.1, 0.25]], long: 2.8, attack: 0.012 },
 };
 
@@ -34,6 +40,8 @@ export class Sound {
   readonly stream?: MediaStream;
   private master: GainNode;
   private bus: GainNode;
+  /** Everything that plays the tune, so it can make room for a pop. */
+  private band: GainNode;
   private room: GainNode;
   private echo: GainNode;
   private outside: GainNode;
@@ -57,6 +65,8 @@ export class Sound {
   private cut = new Map<string, AudioBuffer>();
   private ends: number[] = [];
   private lastHover = 0;
+  /** When the next pop may fall. */
+  private free = 0;
 
   constructor(tape = false) {
     const c = (this.ctx = new AudioContext({ latencyHint: tape ? "playback" : "interactive" }));
@@ -73,6 +83,8 @@ export class Sound {
     this.bus = c.createGain();
     const glue = c.createDynamicsCompressor();
     glue.threshold.value = -22; glue.knee.value = 18; glue.ratio.value = 2.5; glue.attack.value = 0.012; glue.release.value = 0.3;
+    this.band = c.createGain();
+    this.band.connect(this.bus);
     this.master = c.createGain();
     this.master.gain.value = 0;
     this.bus.connect(filter("highpass", 38, 0.6)).connect(filter("peaking", 260, 0.7, 1.5)).connect(filter("peaking", 3000, 0.8, -4)).connect(filter("highshelf", 6000, 0.7, -7)).connect(glue).connect(this.master);
@@ -178,7 +190,7 @@ export class Sound {
   }
 
   /** One step of the story, `u` of the way through it. `heat` is how busy it was, 0 to 1. */
-  play(notes: Note[], u: number, heat: number) {
+  play(notes: Note[], pops: Pop[], u: number, heat: number) {
     if (this.ctx.state !== "running") return;
     if (this.step < 0) {
       this.step = 0;
@@ -188,6 +200,37 @@ export class Sound {
     this.far = u;
     this.want = Math.max(this.want, heat);
     for (const n of notes) if (n.kind !== "tink" && n.kind !== "tock") this.waiting.push(n); else this.last[n.kind] = n;
+    for (const p of [...pops].sort((a, b) => Number(b.first) - Number(a.first) || Number(a.small ?? false) - Number(b.small ?? false))) this.pop(p);
+  }
+  /**
+   * These can't wait for the beat, or they come loose from what they belong to. They take the next sixteenth,
+   * and a crowd goes twice as fast, like corn in a pan. No new repo or house is left out; the others give way.
+   */
+  private pop(p: Pop) {
+    const now = this.ctx.currentTime, half = this.song.eighth / 2, soon = now + 0.012;
+    let t = this.due;
+    while (t - half > soon) t -= half;
+    while (t < soon) t += half;
+    const crowd = this.free > t + 0.01;
+    if (crowd) { if (!p.first || (p.small && this.free > now + 0.5)) return; t = this.free; }
+    this.free = t + (p.first ? half / 2 : half);
+    this.hello(p, t, p.first && !crowd);
+  }
+  /** `whole` is the full greeting, and otherwise only its first note. */
+  private hello({ voice, first, home, small, pan }: Pop, t: number, whole: boolean) {
+    const { tones } = this.song.bar(Math.floor(Math.max(0, this.step - (t < this.due ? 1 : 0)) / 8)), at = (k: number) => tones[((k % 4) + 4) % 4] + 12 * Math.floor(k / 4);
+    // The tune steps back for a moment.
+    const room = this.band.gain, deep = small ? 0.8 : first ? 0.5 : 0.65;
+    room.cancelScheduledValues(t);
+    room.setTargetAtTime(deep, t, 0.008);
+    room.setTargetAtTime(1, t + (whole && !small ? 0.2 : 0.07), 0.16);
+    if (home) { this.tap(t, pan); this.sound("pop", at(0), t, 0.6, pan, 0.25); return; }
+    const level = (first ? 0.8 : 0.52) * (small ? 0.5 : 1) * 1.03 ** voice; // the high ones are over sooner
+    (whole && !small ? CALLS[voice % CALLS.length] : [0]).forEach((up, i) => this.sound("pop", at(voice + 4 + up), t + i * this.song.eighth * 0.25, vary(level * (i ? 0.8 : 1), 0.08), pan, 0.25));
+  }
+  /** Someone under the pointer says who they are. */
+  greet(voice: number, pan: number) {
+    if (this.ctx.state === "running") this.hello({ voice, first: true, pan }, this.ctx.currentTime + 0.004, true);
   }
   private last: Partial<Record<Strike, Note>> = {};
   /** Something under the pointer. */
@@ -212,7 +255,7 @@ export class Sound {
     this.step = -1;
     this.waiting = [];
     this.last = {};
-    this.want = this.heat = 0;
+    this.want = this.heat = this.free = 0;
   }
 
   /** Writes the eighths that are about to be heard. */
@@ -253,12 +296,10 @@ export class Sound {
     if (pos % 4 === 3) this.last = {};
 
     // Then what was waiting: one thing an eighth, the rarest first.
-    const rank: Strike[] = ["bell", "sprout", "knock", "bud"], next = this.waiting.sort((a, b) => rank.indexOf(a.kind) - rank.indexOf(b.kind)).shift();
+    const next = this.waiting.sort((a, b) => Number(b.kind === "bell") - Number(a.kind === "bell")).shift();
     this.waiting = this.waiting.filter((n) => n.kind !== "bud").slice(0, 4);
     if (!next) return;
-    if (next.kind === "sprout") [0, 1, 2, 3].forEach((i) => this.sound("box", bar.tones[i] + 12, t + i * song.eighth * 0.5, soft(0.12 + 0.02 * i), next.pan, 0.55));
-    else if (next.kind === "bell") [0, 2, 3].forEach((i) => this.sound("box", bar.tones[i] + (i ? 12 : 24), t + i * 0.03, soft(0.15), next.pan + (i - 1.5) * 0.2, 0.7));
-    else if (next.kind === "knock") { this.tap(t, next.pan); this.sound("thumb", bar.tones[step % 2] , late(), soft(0.26), next.pan, 0.35); }
+    if (next.kind === "bell") [0, 2, 3].forEach((i) => this.sound("box", bar.tones[i] + (i ? 12 : 24), t + i * 0.03, soft(0.15), next.pan + (i - 1.5) * 0.2, 0.7));
     else this.sound("box", bar.tones[step % 4] + 12, late(), soft(0.05), next.pan, 0.6);
   }
 
@@ -269,7 +310,15 @@ export class Sound {
     const { ctx: c } = this, sr = c.sampleRate, f = midi(note), piano = tool === "piano", kit = piano ? null : TOOLS[tool], long = piano ? 3.6 : kit!.long, n = Math.floor(sr * long), b = c.createBuffer(1, n, sr), out = b.getChannelData(0), low = (261.6 / f) ** 0.45;
     // Felt over the hammers: few overtones, each a little sharp, on two strings not quite in tune.
     const parts: [number, number, number][] = piano ? Array.from({ length: 9 }, (_, i) => { const k = i + 1; return [k * Math.sqrt(1 + 0.0005 * k * k), Math.exp(-(k - 1) * 0.6) * Math.exp((-k * f) / 5200), 1.25 / (1 + 0.45 * (k - 1))]; }) : kit!.parts;
-    for (const [mul, level, ring] of parts) for (const side of piano ? [-0.35, 0.35] : [0]) {
+    if (tool === "pop") {
+      const lip = 0.6 * low ** 0.2;
+      let turn = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        turn += (2 * Math.PI * f * (1 - lip * Math.exp(-t / 0.013))) / sr;
+        for (const [mul, level, ring] of parts) out[i] += level * Math.sin(turn * mul) * Math.exp(-t / (ring * low));
+      }
+    } else for (const [mul, level, ring] of parts) for (const side of piano ? [-0.35, 0.35] : [0]) {
       const w = (2 * Math.PI * f * mul * 2 ** (side / 1200)) / sr, k = 2 * Math.cos(w);
       if (w > 2.6) continue;
       let y1 = 0, y2 = -Math.sin(w), slow = level * (piano ? 0.36 : 1), fast = piano ? level * 0.64 : 0;
@@ -293,11 +342,11 @@ export class Sound {
     src.buffer = this.take(tool, note);
     src.playbackRate.value = 2 ** (rnd(-3, 3) / 1200);
     // Softer notes are darker ones.
-    dull.type = "lowpass"; dull.Q.value = 0.3; dull.frequency.value = tool === "piano" ? 1000 + 6400 * level : 5200;
+    dull.type = "lowpass"; dull.Q.value = 0.3; dull.frequency.value = tool === "piano" ? 1000 + 6400 * level : tool === "pop" ? 9000 : 5200;
     g.gain.value = level;
     p.pan.value = clamp(pan, -1, 1) * 0.7;
     s.gain.value = send;
-    src.connect(dull).connect(g).connect(p).connect(this.bus);
+    src.connect(dull).connect(g).connect(p).connect(tool === "pop" ? this.bus : this.band);
     p.connect(s).connect(this.room);
     if (tool === "box") s.connect(this.echo);
     src.onended = () => [src, dull, g, p, s].forEach((n) => n.disconnect());
@@ -336,7 +385,7 @@ export class Sound {
     g.gain.setValueAtTime(0, t);
     g.gain.setTargetAtTime(1, t, 0.55);
     send.gain.value = 0.55;
-    low.connect(g).connect(this.bus);
+    low.connect(g).connect(this.band);
     g.connect(send).connect(this.room);
     list.forEach((o) => o.start(t));
     list[1].onended = () => [g, low, depth, send].forEach((n) => n.disconnect());

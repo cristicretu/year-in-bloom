@@ -8,7 +8,7 @@ import { Sound } from "../engine/sound";
 import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
-import { airOf, heatOf, notesOf } from "../engine/voice";
+import { airOf, heatOf, notesOf, popsOf } from "../engine/voice";
 import { Player, type Hover } from "./player";
 
 const TOKEN_KEY = "github-token";
@@ -74,12 +74,16 @@ export function App() {
   }, [heard, loud, hush]);
   useEffect(() => { if (!playing) sound.current?.rest(); }, [playing]);
   // Neighbours are neighbouring notes, so a sweep over a crown plays a run.
+  const met = useRef<object | null>(null);
   const under = hover?.target.leaf ?? hover?.target.limb ?? hover?.target.lot;
   useEffect(() => {
     if (!hover || !under || !loud || !heard) return;
-    const { leaf, limb, lot, of: o } = hover.target;
-    sound.current?.hover((lot ? garden!.town.indexOf(lot) : leaf ? leaf.file : limb!.id) % 10, !leaf ? "tock" : o === garden?.bed ? "bud" : "tink", (hover.x / innerWidth) * 2 - 1);
+    const { leaf, limb, lot, of: o } = hover.target, voice = garden?.year && o ? garden.trees.indexOf(o) : -1, pan = (hover.x / innerWidth) * 2 - 1;
+    // Moving onto a repo says whose it is. After that its leaves are notes.
+    if (met.current !== (o ?? null)) { met.current = o ?? null; if (voice >= 0) return sound.current?.greet(voice, pan); }
+    sound.current?.hover((lot ? garden!.town.indexOf(lot) : leaf ? leaf.file : limb!.id) % 10, !leaf ? "tock" : o === garden?.bed ? "bud" : "tink", pan);
   }, [under]);
+  useEffect(() => { if (!hover) met.current = null; }, [hover]);
   const toggleSound = () => {
     const on = !(loud && heard);
     setLoud(on);
@@ -105,7 +109,7 @@ export function App() {
     if (date.current!.textContent !== day) date.current!.textContent = day;
     if (frame !== frameRef.current) {
       sound.current?.setAir(airOf(g, place.current, frame));
-      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), time / o.duration, heatOf(g, frame));
+      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), popsOf(g, frameRef.current, frame, player.current!.panOf), time / o.duration, heatOf(g, frame));
       frameRef.current = frame;
       const total = (about && !g.year ? "~" : "") + formatCount(o.data.commits);
       counter.current!.textContent = `${f.gap || about ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}${unit === "commit" ? "" : " contributions"}`;
