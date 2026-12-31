@@ -12,7 +12,7 @@ The weather follows your pace, so a busy month is windy. Everyone gets their own
 
 | May | September | October |
 | :-: | :-: | :-: |
-| ![Leafy animals on a green hill, with a castle on a floating island](docs/may.webp) | ![A lit train crossing a viaduct at night](docs/september.webp) | ![A red tree on a gold hill beside a purple lake](docs/october.webp) |
+| <img src="docs/may.webp" width="260" alt="Leafy animals on a green hill, with a castle on a floating island"> | <img src="docs/september.webp" width="260" alt="A lit train crossing a viaduct at night"> | <img src="docs/october.webp" width="260" alt="A red tree on a gold hill beside a purple lake"> |
 
 You can also:
 
