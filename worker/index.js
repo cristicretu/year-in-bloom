@@ -28,6 +28,8 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
     const url = new URL(request.url), path = url.pathname.split("/").filter(Boolean);
     if (path[0] === "calendar" && path[2] === "contributions" && path.length === 3) return calendar(path[1], url, ctx);
+    // A file that is not there, such as a script from before the last deploy, is not a repo called "assets/index.js".
+    if (path[0] === "assets" || path[0] === "presets") return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
     const about = subject(path), page = await env.ASSETS.fetch(new URL("/", url));
     if (!about) return new Response(page.body, { status: 404, headers: page.headers });
     const set = (value) => ({ element: (e) => void e.setAttribute("content", value) });
