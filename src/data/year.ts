@@ -5,13 +5,26 @@
  */
 import { gather, yearQuery, type Found, type YearData } from "./commits";
 import { daysPath, readDays, type Days } from "./days";
+import { plural } from "../engine/summary";
 import { LoadError } from "./github";
 
 /** Requests a minute, with a little left for one more visitor behind the same address. */
 const ALONE = 10, SIGNED = 28;
+/** How often one search waits for GitHub to answer again. */
+const WAITS = 2;
 interface Page { total_count: number; items: Found[] }
 
-async function search(path: string, token: string, login: string, signal: AbortSignal): Promise<Page> {
+/** Counts down until GitHub answers searches again. */
+async function pause(seconds: number, say: Say, signal: AbortSignal) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
+    say(`GitHub only answers a few searches a minute. Carrying on in ${plural(Math.ceil((end - Date.now()) / 1000), "second")}`);
+    await new Promise((r) => setTimeout(r, 1000));
+    signal.throwIfAborted();
+  }
+}
+
+type Say = (s: string) => void;
+async function search(path: string, token: string, login: string, signal: AbortSignal, say?: Say, waits = WAITS): Promise<Page> {
   let res: Response;
   try {
     res = await fetch(`https://api.github.com/${path}`, { signal, headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
@@ -23,8 +36,12 @@ async function search(path: string, token: string, login: string, signal: AbortS
   if (res.status === 401) throw new LoadError("GitHub rejected that token. Check it, or clear it to continue without one.");
   if (res.status === 422) throw new LoadError(`No GitHub user called ${login}. Check the spelling.`);
   if (res.status === 403 || res.status === 429) {
-    const wait = Math.ceil(Number(res.headers.get("x-ratelimit-reset")) - Date.now() / 1000);
-    throw new LoadError(`GitHub only answers a few searches a minute. Try again in ${wait > 0 && wait < 90 ? wait : 60} seconds.`);
+    const reset = Number(res.headers.get("retry-after")) || Math.ceil(Number(res.headers.get("x-ratelimit-reset")) - Date.now() / 1000);
+    const wait = reset > 0 && reset < 90 ? reset + 1 : 60;
+    if (!say || !waits) throw new LoadError(`GitHub only answers a few searches a minute. Try again in ${wait} seconds.`);
+    await pause(wait, say, signal);
+    say(`Reading ${login}'s year`);
+    return search(path, token, login, signal, say, waits - 1);
   }
   throw new LoadError(`GitHub returned an error (${res.status}). Try again in a moment.`);
 }
@@ -47,7 +64,7 @@ export async function loadYear(login: string, year: number, token: string, say: 
   const from = Date.UTC(year, 0, 1), to = Math.min(Date.UTC(year, 11, 31), Date.now());
   let owners: string[] = [], left = (token ? SIGNED : ALONE) - 1;
   const ask = (a: number, b: number, page: number, sorted = true) =>
-    search(`${yearQuery(login, iso(a), iso(b), owners)}${sorted ? "&sort=author-date&order=asc" : ""}&per_page=100&page=${page}`, token, login, signal);
+    search(`${yearQuery(login, iso(a), iso(b), owners)}${sorted ? "&sort=author-date&order=asc" : ""}&per_page=100&page=${page}`, token, login, signal, say);
   say(`Reading ${login}'s ${year}`);
   let first = await ask(from, to, 1);
   if (!first.total_count) throw new LoadError(`${login} has no public commits in ${year}.`, true);

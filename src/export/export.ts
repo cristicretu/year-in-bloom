@@ -8,6 +8,8 @@ import { themes, type Mode, type Theme } from "../engine/theme";
 import { formatCount, formatDate, formatRange, plural, topShares, type Share } from "../engine/summary";
 
 const FONT = '"Hanken Grotesk Variable", "Helvetica Neue", Arial, sans-serif';
+/** Where the picture came from, for whoever sees it somewhere else. */
+const SITE = "2026.cretu.dev";
 type Ctx = CanvasRenderingContext2D;
 
 const ready = () => Promise.all([document.fonts.load(`600 40px ${FONT}`), document.fonts.load(`400 40px ${FONT}`)]);
@@ -99,6 +101,8 @@ export async function makePoster(g: Garden, place: Place, mode: Mode, view: Came
   ctx.fillStyle = theme.soft;
   fit(ctx, year ? year.commits.length < year.total ? `About ${plural(data.commits, unitOf(g))}` : g.town.length ? plural(data.commits, unitOf(g)) : `${plural(data.commits, "commit")} in ${plural(last.k, "repo")}` : `${data.startsLate ? "About " : ""}${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
   legend(ctx, g.count(data.frames.length - 1), theme, S - M, bottom, 34, 5);
+  ctx.fillStyle = theme.soft;
+  fit(ctx, SITE, M, M + 26, 38, 600, 1240);
   return canvas;
 }
 
@@ -168,6 +172,8 @@ export async function recordVideo(
       langsFrame = i;
     }
     if (shares.length) legend(ctx, shares, theme, S - M, S - M, 22, 3);
+    ctx.fillStyle = theme.ink;
+    fit(ctx, SITE, M, M + 18, 24, 600, 620);
   };
 
   paint(0, 0);

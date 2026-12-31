@@ -23,11 +23,14 @@ html, body, #root { height: 100%; overflow: hidden; background: var(--paper); co
 main { position: fixed; inset: 0; }
 .stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
 
-button, input { font: inherit; color: inherit; background: none; border: 0; }
-button { cursor: pointer; color: var(--soft); transition: color 140ms ease, transform 140ms var(--ease); }
+button, input, nav a, .credit a, dialog a { font: inherit; color: inherit; background: none; border: 0; }
+button, nav a, .credit a, dialog a { cursor: pointer; color: var(--soft); text-decoration: none; transition: color 140ms ease, transform 140ms var(--ease); }
 button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { opacity: 0.4; cursor: default; }
-@media (hover: hover) { button:hover:not(:disabled) { color: var(--ink); } }
+@media (hover: hover) { button:hover:not(:disabled), nav a:hover, .credit a:hover, dialog a:hover { color: var(--ink); } }
+/* The one thing to do on each screen. */
+button.solid { color: var(--paper); background: var(--ink); padding: 7px 14px; border-radius: 6px; font-weight: 600; text-shadow: none; }
+@media (hover: hover) { button.solid:hover:not(:disabled) { color: var(--paper); background: color-mix(in srgb, var(--ink) 86%, var(--paper)); } }
 :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
 /* Chrome floats over the canvas and only its controls catch the pointer. */
@@ -40,7 +43,7 @@ header::before, footer::before { content: ""; position: absolute; z-index: -1; l
 header::before { top: -24px; bottom: -70px; background: linear-gradient(var(--paper) 30%, transparent); }
 footer::before { bottom: -20px; top: -110px; background: linear-gradient(transparent, var(--paper) 78%); }
 main[data-away] :is(header, footer)::before { opacity: 0.62; }
-header button, header input, footer button, footer input { pointer-events: auto; }
+header button, header input, header nav a, footer button, footer input { pointer-events: auto; }
 
 .source { width: min(330px, 100%); }
 form { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); transition: border-color 140ms ease; }
@@ -51,7 +54,7 @@ form button { padding: 6px 0; }
 select { font: inherit; color: var(--soft); background: none; border: 0; padding: 6px 0; cursor: pointer; pointer-events: auto; }
 select option { color: #17261a; background: #ffffff; }
 nav { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; }
-nav button { padding: 5px 0; font-size: 13px; }
+nav button, nav a { padding: 5px 0; font-size: 13px; }
 nav button[aria-current] { color: var(--ink); }
 .token-toggle { margin-left: auto; }
 .token { display: block; margin-top: 8px; }
@@ -61,7 +64,7 @@ nav button[aria-current] { color: var(--ink); }
 .status { margin-top: 6px; font-size: 13px; color: var(--soft); text-wrap: pretty; }
 .status:empty { display: none; }
 .status.error { color: var(--fault); }
-.actions { display: flex; gap: 18px; padding-top: 6px; white-space: nowrap; }
+.actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 18px; margin-left: auto; white-space: nowrap; }
 .progress { color: var(--ink); }
 
 .caption { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; margin-bottom: 14px; }
@@ -97,6 +100,30 @@ nav button[aria-current] { color: var(--ink); }
 .reset:disabled { visibility: hidden; }
 .note { font-size: 12px; font-weight: 500; color: var(--soft); margin-top: 4px; text-wrap: pretty; }
 
+main[data-home] footer { visibility: hidden; opacity: 0; }
+.home, .credit { text-shadow: 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent), 0 0 18px color-mix(in srgb, var(--paper) 90%, transparent); }
+.home { position: absolute; z-index: 1; left: 50%; top: clamp(56px, 9vh, 110px); translate: -50% 0; width: min(440px, 100% - 40px); text-align: center; animation: arrive 420ms ease both; pointer-events: none; }
+.home h1 { width: max-content; max-width: calc(100vw - 32px); margin-left: 50%; translate: -50% 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; text-wrap: balance; }
+.home > p:first-of-type { margin: 12px auto 22px; max-width: 370px; font-size: 16px; text-wrap: balance; }
+.home form { align-items: center; padding: 6px 6px 6px 16px; background: var(--paper); border: 0; border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent), 0 8px 28px rgb(20 50 40 / 0.16); pointer-events: auto; }
+.home form:focus-within { box-shadow: 0 0 0 2px var(--ink), 0 8px 28px rgb(20 50 40 / 0.16); }
+.home form .solid { padding: 10px 20px; border-radius: 8px; }
+.home .status { margin-top: 10px; font-size: 14px; color: var(--ink); }
+.home .status.error { color: var(--fault); }
+.home nav { justify-content: center; align-items: baseline; margin-top: 8px; font-size: 13px; }
+.home nav button { pointer-events: auto; color: var(--ink); }
+.credit { position: absolute; left: 32px; right: 32px; bottom: 20px; display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink); pointer-events: none; }
+.credit a { pointer-events: auto; color: inherit; }
+.credit a:last-child { margin-left: auto; }
+.blank { position: absolute; inset: 0; margin: auto; height: fit-content; max-width: 340px; text-align: center; }
+
+dialog { margin: auto; width: min(560px, 100% - 32px, 100dvh - 170px); min-width: min(340px, 100% - 32px); padding: 14px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); }
+dialog::backdrop { background: rgb(10 24 20 / 0.45); }
+dialog video { display: block; width: 100%; aspect-ratio: 1; border-radius: 6px; background: #000; }
+dialog .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 12px; }
+dialog .end { margin-left: auto; }
+dialog p { margin-top: 8px; font-size: 13px; color: var(--soft); }
+
 aside { position: absolute; z-index: 2; max-width: 320px; padding: 9px 12px; background: var(--paper); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent), 0 6px 20px rgb(0 0 0 / 0.08); font-size: 13px; color: var(--soft); pointer-events: none; overflow-wrap: anywhere; }
 aside .path { color: var(--ink); font-weight: 600; }
 aside .last { margin-top: 4px; color: var(--ink); }
@@ -106,14 +133,20 @@ aside .last span { color: var(--soft); white-space: nowrap; }
   header, footer { left: 20px; right: 20px; }
   header { top: 14px; flex-direction: column; gap: 2px; }
   .source { width: 100%; }
-  .actions { font-size: 13px; padding-top: 4px; }
-  .actions button { padding: 4px 0; }
+  .actions { font-size: 13px; margin-left: 0; gap: 0 16px; }
+  main[data-home] .actions { margin-left: auto; }
+  .home { top: 60px; }
+  .credit { left: 20px; right: 20px; }
+  /* Smaller text makes iPhones zoom the page when the box is tapped. */
+  .token input { font-size: 16px; }
+  .actions button:not(.solid) { padding: 4px 0; }
+  .actions .solid { padding: 5px 11px; }
   .legend li:nth-child(n + 5) { display: none; }
   .legend { min-width: 116px; max-width: 46%; }
   .transport { gap: 12px; }
   .reset:disabled { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .subject { animation: none; }
+  .subject, .home { animation: none; }
   button, footer, form { transition: none; }
 }

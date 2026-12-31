@@ -1,12 +1,21 @@
 # Repo Bloom
 
-Type a GitHub username and watch their year grow, from the snow of January to the snow of December. Every repo becomes a tree, a leafy animal or a balloon, and the work nobody can see becomes a town on a floating island, up a crag, or on the back of something asleep. Everyone gets a landscape and a tune of their own. Or paste a repo and watch it grow from its first commit to HEAD as a single tree.
+Live at [2026.cretu.dev](https://2026.cretu.dev). Type a GitHub username and watch their year grow, from the snow of January to the snow of December. Every repo becomes a tree, a leafy animal or a balloon, and the work nobody can see becomes a town on a floating island, up a crag, or on the back of something asleep. Everyone gets a landscape and a tune of their own. Or paste a repo and watch it grow from its first commit to HEAD as a single tree.
 
 Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys move one step. Hover a cluster of leaves to see what it is. Night swaps the birds for crickets and lights the lanterns. Shuffle moves everything somewhere new.
 
     pnpm install
     pnpm dev
     pnpm build
+    pnpm run deploy
+
+## Links and sharing
+
+- `/name` is a person's 2026, `/name/2025` another year, `/owner/repo` a repo. `?place=` keeps a shuffled landscape.
+- Make a video records the whole year and then offers to share or save it. Videos and posters carry the site's address.
+- Links have a title of their own when posted, and all share one picture, `public/share.jpg`.
+
+It runs on Cloudflare. Files are served as they are, and `worker/index.js` answers the rest: names, and the calendar below. `pnpm run deploy` needs `wrangler`, signed in.
 
 ## How a year becomes a garden
 
@@ -20,7 +29,6 @@ Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys mov
 - Colours tell repos apart. They do not stand for languages, and Shuffle deals them again.
 - A year of more than 6,400 commits is thinned, small trees least. The interface says how many are drawn.
 
-In January the page opens on the year just gone.
 
 ## How a repo becomes a tree
 
@@ -63,9 +71,9 @@ Clone fresh from GitHub first: a working copy may sit on an old branch. The scri
 
 When a preset opens, one request to GitHub adds whatever was committed since. If that fails, or more than 300 files changed, the preset plays as it is and the interface says where it ends. Then it is time to run the script again.
 
-A person's year comes from GitHub's commit search, with the author's own clock deciding the day. It covers public repos only, even with a token, so private names never reach a poster. Search reads default branches only, skips most forks, and misses commits made with an email GitHub can't match to the account. Strangers' copies of a repo turn up in it too, so a commit found in several repos is credited to the person's own, or else to the oldest. Without a token it answers ten times a minute, which reads up to 1,000 commits whole. In a busier year only repos of the person and their public organisations count, sampled at an even rate if there are still too many. The interface says when either happens.
+A person's year comes from GitHub's commit search, with the author's own clock deciding the day. It covers public repos only, even with a token, so private names never reach a poster. Search reads default branches only, skips most forks, and misses commits made with an email GitHub can't match to the account. Strangers' copies of a repo turn up in it too, so a commit found in several repos is credited to the person's own, or else to the oldest. Without a token it answers ten times a minute. Past that the page counts down and carries on. The front page opens a bundled year without searching, so all ten are left for the visitor. Ten searches read up to 1,000 commits whole. In a busier year only repos of the person and their public organisations count, sampled at an even rate if there are still too many. The interface says when either happens.
 
-The contribution calendar is a page, not an API, and browsers may not read it from another site. So the site asks for it under its own address, `/calendar`: `vite.config.ts` passes that on to GitHub for `dev` and `preview`, and `vercel.json` does on Vercel. On another host, add the same rewrite. Without it, only public commits grow, except for presets, which carry their calendar with them. Private work is counted only for people who chose to show it on their profile.
+The contribution calendar is a page, not an API, and browsers may not read it from another site. So the site asks for it under its own address, `/calendar`: `vite.config.ts` passes that on to GitHub for `dev` and `preview`, and `worker/index.js` does once deployed, keeping each answer for half an hour. On another host, add the same. Without it, only public commits grow, except for presets, which carry their calendar with them. Private work is counted only for people who chose to show it on their profile.
 
 `scripts/extract-year.mjs` reads every commit, slowly, and writes a preset:
 

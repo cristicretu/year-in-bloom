@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { load, people, plant, presets, thisYear, type Loaded } from "../data/load";
+import { load, people, plant, YEAR, type Loaded } from "../data/load";
 import { LoadError } from "../data/github";
 import { gardenSeed, UNNAMED, unitOf, type Garden, type Lot } from "../engine/garden";
 import { placeOf, yearPlaceOf, type Place } from "../engine/place";
@@ -9,11 +9,14 @@ import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
 import { airOf, heatOf, notesOf, popsOf } from "../engine/voice";
+import { pathTo, readLink } from "./link";
 import { Player, type Hover } from "./player";
+import { CopyLink, ShareVideo, type Tape } from "./Share";
 
 const TOKEN_KEY = "github-token";
 const QUIET_KEY = "quiet";
 const SPEEDS = [0.5, 1, 2];
+const EXAMPLES = ["BurntSushi", "sveltejs/svelte", "cristicretu/diri"];
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function App() {
@@ -33,6 +36,13 @@ export function App() {
   const story = garden?.story ?? null;
   const year = garden?.year ?? null;
   const [text, setText] = useState("");
+  /** The front page: someone's year grows behind the question. */
+  const [home, setHome] = useState(() => !readLink(location));
+  const homeRef = useRef(home);
+  /** Whether this visitor has asked for something, or only followed a link. */
+  const [asked, setAsked] = useState(false);
+  const [tape, setTape] = useState<Tape | null>(null);
+  const [blank, setBlank] = useState(false);
   const [mode, setMode] = useState<Mode>("light");
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -55,7 +65,7 @@ export function App() {
   const sound = useRef<Sound | null>(null);
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const hush = recording !== null;
+  const hush = recording !== null || tape !== null;
   useEffect(() => {
     if (!loud || heard) return;
     const begin = () => setHeard(true);
@@ -132,7 +142,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const p = new Player(canvas.current!, { tick, playing: setPlaying, hover: setHover, moved: setAway });
+    let p: Player;
+    try {
+      p = new Player(canvas.current!, { tick, playing: setPlaying, hover: setHover, moved: setAway });
+    } catch (e) {
+      console.error(e);
+      return setBlank(true);
+    }
     player.current = p;
     return () => p.destroy();
   }, [tick]);
@@ -147,21 +163,23 @@ export function App() {
   // A still page reports its position only once, which can come before the slider knows its new length.
   useEffect(() => { player.current?.refresh(); }, [garden]);
 
-  const open = useCallback(async (input: string, when: number, key: string) => {
+  const open = useCallback(async (input: string, when: number, key: string, how: "home" | "link" | "ask" = "ask") => {
+    if (!player.current) return;
     loading.current?.abort();
     const control = new AbortController();
     loading.current = control;
     setError("");
-    setStep("Opening");
+    setStep(how === "home" ? "" : "Opening");
+    if (how === "ask") setAsked(true);
     try {
-      const got = await load(input, when, key, (s) => !control.signal.aborted && setStep(s), control.signal);
+      const got = await load(input, when, key, (s) => !control.signal.aborted && how !== "home" && setStep(s), control.signal, how === "home");
       if (control.signal.aborted) return;
       loaded.current = got;
       const name = got.year ? got.year.login : got.repo;
-      const url = new URL(location.href), as = got.year ? "user" : "repo";
+      const path = pathTo(name, got.year?.year), here = readLink(location);
       // Every garden has a place of its own. A shuffled one stays in the link.
-      const same = url.searchParams.get(as)?.toLowerCase() === name.toLowerCase() && (!got.year || Number(url.searchParams.get("year") ?? got.year.year) === got.year.year);
-      const chosen = same ? url.searchParams.get("place") : null;
+      const same = here?.what.toLowerCase() === name.toLowerCase() && (!got.year || here.year === got.year.year);
+      const chosen = same ? new URLSearchParams(location.search).get("place") : null;
       const seed = chosen ? Number(chosen) >>> 0 : gardenSeed(got.year ? { year: got.year, story: null as never } : got.garden);
       const g = plant(got, seed);
       gardenRef.current = g;
@@ -169,17 +187,14 @@ export function App() {
       lastSubject.current = { at: 0, frame: -1 };
       lastShares.current = 0;
       setGarden(g);
-      setText(name);
+      setText(how === "home" ? "" : name);
+      setHome((homeRef.current = how === "home"));
       setHover(null);
       place.current = (got.year ? yearPlaceOf : placeOf)(seed);
       sound.current?.setSong(seed);
       player.current!.show(g, place.current, !still());
-      for (const k of ["user", "year", "repo"]) url.searchParams.delete(k);
-      url.searchParams.set(as, name);
-      if (got.year) url.searchParams.set("year", String(got.year.year));
-      if (chosen) { url.searchParams.delete("place"); url.searchParams.set("place", chosen); }
-      else url.searchParams.delete("place");
-      history.replaceState(null, "", url.toString().replace("%2F", "/"));
+      if (how === "home") { document.title = `See your ${YEAR} grow`; return; }
+      history[how === "ask" && !same ? "pushState" : "replaceState"](null, "", path + (chosen ? `?place=${seed}` : ""));
       document.title = got.year ? `${name} in ${got.year.year}` : `${name} in bloom`;
     } catch (e) {
       if (control.signal.aborted) return;
@@ -192,8 +207,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    void open(q.get("repo") || q.get("user") || people[0], Number(q.get("year")) || thisYear(), sessionStorage.getItem(TOKEN_KEY) ?? "");
+    const follow = () => {
+      const to = readLink(location);
+      if (!to) setHome((homeRef.current = true));
+      void open(to?.what ?? people[0], to?.year ?? YEAR, sessionStorage.getItem(TOKEN_KEY) ?? "", to ? "link" : "home");
+    };
+    follow();
+    addEventListener("popstate", follow);
+    return () => removeEventListener("popstate", follow);
   }, [open]);
 
   useEffect(() => {
@@ -217,7 +238,11 @@ export function App() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur();
-    void open(text, year?.year ?? thisYear(), token);
+    void open(text, home ? YEAR : year?.year ?? YEAR, token);
+  };
+  const goHome = () => {
+    history.pushState(null, "", "/");
+    dispatchEvent(new PopStateEvent("popstate"));
   };
   const changeToken = (value: string) => {
     const v = value.trim();
@@ -236,9 +261,7 @@ export function App() {
     lastShares.current = 0;
     setGarden(g);
     player.current!.replant(g, place.current);
-    const url = new URL(location.href);
-    url.searchParams.set("place", String(seed));
-    history.replaceState(null, "", url.toString().replace("%2F", "/"));
+    history.replaceState(null, "", `${location.pathname}?place=${seed}`);
   };
   const poster = async () => {
     setSaving(true);
@@ -260,7 +283,7 @@ export function App() {
     player.current!.resting = true;
     try {
       const { blob, ext } = await recordVideo(garden!, place.current, mode, player.current!.view, loud, setRecording, control.signal);
-      save(blob, fileName(ext));
+      setTape({ blob, name: fileName(ext), title: year ? `${year.login}'s ${year.year} on GitHub` : `${story!.data.repo}, from its first commit` });
     } catch {
       if (!control.signal.aborted) setError("The video couldn't be recorded. Try again, or save the poster.");
     } finally {
@@ -277,32 +300,48 @@ export function App() {
   const sampled = year && year.commits.length < year.total, everything = story?.data.commits ?? 0, unit = garden && unitOf(garden);
 
   return (
-    <main data-away={away || undefined}>
+    <main data-away={(away && !home) || undefined} data-home={home || undefined}>
       <canvas ref={canvas} className="stage" role="img"
         aria-label={year ? `${year.login}'s ${year.year}, something growing for each repo` : story ? `${story.data.repo} grown as a tree on a hill` : "Loading"} />
 
+      {home && (
+        <section className="home">
+          <h1>See your {YEAR} grow</h1>
+          <p>Every GitHub repo you worked on this year becomes a tree, an animal or a balloon.</p>
+          <form onSubmit={submit}>
+            <input className="repo" value={text} onChange={(e) => setText(e.target.value)} aria-label="GitHub username" placeholder="GitHub username"
+              autoFocus={matchMedia("(hover: hover)").matches} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" enterKeyHint="go" />
+            <button className="solid" type="submit" disabled={!!step}>Grow</button>
+          </form>
+          <p className={error ? "status error" : "status"} role="status">{error || step}</p>
+          <nav aria-label="Examples">
+            <span>Or see</span>
+            {EXAMPLES.map((e) => <button key={e} disabled={!!step} onClick={() => void open(e, YEAR, token)}>{e}</button>)}
+          </nav>
+        </section>
+      )}
+      {home && (
+        <p className="credit">
+          {garden && <a href={pathTo(people[0])}>{people[0]}'s {YEAR}</a>}
+          <a href="https://cretu.dev">Made by Cristian Cretu</a>
+        </p>
+      )}
+      {blank && <p className="blank">This browser can't draw the scene, because it has no WebGL. Try another browser, or turn on hardware acceleration.</p>}
       <header>
-        <div className="source">
+        {!home && <div className="source">
           <form onSubmit={submit}>
             <input className="repo" value={text} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.target.select()}
               aria-label="GitHub user or repo" placeholder="GitHub username or owner/repo" spellCheck={false} autoCapitalize="off"
               autoCorrect="off" autoComplete="off" enterKeyHint="go" />
             {year && (
               <select value={year.year} disabled={!!step} aria-label="Year" onChange={(e) => void open(year.login, Number(e.target.value), token)}>
-                {Array.from({ length: 10 }, (_, i) => new Date().getFullYear() - i).map((y) => <option key={y}>{y}</option>)}
+                {Array.from({ length: 10 }, (_, i) => YEAR - i).map((y) => <option key={y}>{y}</option>)}
               </select>
             )}
             <button type="submit" disabled={!!step}>Grow</button>
           </form>
-          <nav aria-label="Examples">
-            {people.map((p) => (
-              <button key={p} aria-current={year?.login === p || undefined} onClick={() => void open(p, 2026, token)}>{p}</button>
-            ))}
-            {presets.filter((p) => p.label === "diri" || p.label === "svelte").map((p) => (
-              <button key={p.repo} aria-current={story?.data.repo === p.repo || undefined} onClick={() => void open(p.repo, thisYear(), token)}>
-                {p.label}
-              </button>
-            ))}
+          <nav>
+            <a href="/" onClick={(e) => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); goHome(); } }}>{asked ? "Grow another" : "Grow yours"}</a>
             <button className="token-toggle" aria-expanded={tokenOpen} onClick={() => setTokenOpen(!tokenOpen)}>
               {token ? "Token added" : "Add token"}
             </button>
@@ -315,26 +354,29 @@ export function App() {
             </label>
           )}
           <p className={error ? "status error" : "status"} role="status">{error || step}</p>
-        </div>
+        </div>}
         <div className="actions">
           {recording === null ? (
             <>
-              <button onClick={() => void poster()} disabled={!story || saving}>Save poster</button>
-              {videoFormat() && <button onClick={() => void video()} disabled={!story}>Record video</button>}
-              <button onClick={shuffle} disabled={!story}>Shuffle</button>
+              {!home && <>
+                {videoFormat() && <button className="solid" onClick={() => void video()} disabled={!story || !!step}>Make a video</button>}
+                <CopyLink disabled={!story || !!step} />
+                <button onClick={() => void poster()} disabled={!story || saving || !!step}>Save poster</button>
+                <button onClick={shuffle} disabled={!story || !!step}>Shuffle</button>
+              </>}
               <button onClick={toggleSound} aria-pressed={loud && heard}>{loud && heard ? "Sound off" : "Sound on"}</button>
               <button onClick={() => setMode(mode === "light" ? "dark" : "light")}>{mode === "light" ? "Night" : "Day"}</button>
             </>
           ) : (
             <>
-              <span className="progress">Recording {Math.round(recording * 100)}%</span>
+              <span className="progress">Recording {Math.round(recording * 100)}%. Keep this tab open.</span>
               <button onClick={() => taping.current?.abort()}>Cancel</button>
             </>
           )}
         </div>
       </header>
 
-      <footer data-ready={!!story}>
+      <footer data-ready={!!story} inert={home}>
         <div className="caption">
           <div className="now">
             <p className="date"><span ref={date} /></p>
@@ -387,7 +429,8 @@ export function App() {
         )}
       </footer>
 
-      {hover && story && <Details hover={hover} user={year?.login} frame={Math.max(0, frameRef.current)} />}
+      {tape && <ShareVideo tape={tape} close={() => setTape(null)} />}
+      {hover && story && !home && <Details hover={hover} user={year?.login} frame={Math.max(0, frameRef.current)} />}
     </main>
   );
 }

@@ -20,7 +20,7 @@ const open = async (size, query = "") => {
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 });
   watch(page);
   await page.goto(url + query);
-  await page.waitForSelector('footer[data-ready="true"]');
+  await page.waitForSelector('footer[data-ready="true"]', { state: "attached" });
   await page.evaluate(() => document.fonts.ready);
   return page;
 };

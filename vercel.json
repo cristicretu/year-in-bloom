@@ -1,3 +1,0 @@
-{
-  "rewrites": [{ "source": "/calendar/:login/contributions", "destination": "https://github.com/users/:login/contributions" }]
-}
