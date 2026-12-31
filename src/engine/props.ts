@@ -37,8 +37,9 @@ export function grass(s: number, count: number, reach: number, { seed, ground: G
     const a = roll() * Math.PI * 2, r = s * (0.015 + reach * roll() ** 0.78);
     const x = Math.cos(a) * r, z = Math.sin(a) * r, keep = roll();
     const way = pathAt(x, z, s, G);
-    if (!dry(x, z, s, G) || way < 0.05 + keep * 0.025 || Math.hypot(x / s - HOME.x, z / s - HOME.z) < 0.27) continue;
-    pos.push(x, land(x, z, s, G) - s * 0.002, z);
+    const y = land(x, z, s, G);
+    if (y <= (G.water + 0.03) * s || way < 0.05 + keep * 0.025 || Math.hypot(x / s - HOME.x, z / s - HOME.z) < 0.27) continue;
+    pos.push(x, y - s * 0.002, z);
     rnd.push(roll(), (0.55 + 0.75 * roll()) * (way < 0.11 ? 0.6 : 1) * (1 + (0.25 * r) / s), roll(), roll());
   }
   g.instanceCount = pos.length / 3;

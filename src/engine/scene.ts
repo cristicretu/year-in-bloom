@@ -6,6 +6,7 @@ import { bedSpots, haunts, plantAll } from "./grove";
 import { keepOf, siteOf, type Keep } from "./keep";
 import { embody, KIN, koi, seedling, train, whale, type Form } from "./kin";
 import { dateAt, flowAt, frameAt, girthAt, reachAt, touchesAt, upto, type Leaf, type Limb, type Organism } from "./organism";
+import { giveRoom } from "./room";
 import { dice, placeOf, seasonOn, seedOf, type Place, type Season } from "./place";
 import { copse, grass, ground, homestead, spray, swing, viaduct, wild } from "./props";
 import * as S from "./shaders";
@@ -13,6 +14,13 @@ import { LIMB_FRAG, LIMB_VERT, TEX } from "./shaders";
 import { embed, type Space } from "./space";
 import type { Mode } from "./theme";
 
+const both = { side: THREE.DoubleSide }, clear = { transparent: true, depthWrite: false };
+/** Every material a garden can need, so that they can be made ready while its data is still on the way. */
+const MATERIALS: [string, string, Partial<THREE.ShaderMaterialParameters>][] = [
+  [S.LEAF_VERT, S.LEAF_FRAG, both], [LIMB_VERT, LIMB_FRAG, both], [S.ROOT_VERT, LIMB_FRAG, both], [S.STEM_VERT, S.STEM_FRAG, both], [S.TOWN_VERT, S.HOUSE_FRAG, both], [S.FOLK_VERT, S.HOUSE_FRAG, both],
+  [S.LAND_VERT, S.LAND_FRAG, both], [S.GRASS_VERT, S.FLAT_FRAG, both], [S.WATER_VERT, S.WATER_FRAG, both], [S.FLOWER_VERT, S.FLOWER_FRAG, both], [S.HOUSE_VERT, S.HOUSE_FRAG, both], [S.GUEST_VERT, S.HOUSE_FRAG, both],
+  [S.LAMP_VERT, S.LAMP_FRAG, both], [S.SWING_VERT, S.HOUSE_FRAG, both], [S.BIRD_VERT, S.FLAT_FRAG, both], [S.SMOKE_VERT, S.SMOKE_FRAG, clear], [S.MOTE_VERT, S.MOTE_FRAG, clear], [S.STREAK_VERT, S.STREAK_FRAG, { ...clear, ...both, forceSinglePass: true }],
+];
 const LOOK = {
   light: { pulse: "#ffcf5e", bloom: 0.35, cut: 0.95 },
   dark: { sun: [-0.62, 0.66, 0.3], lit: [0.34, 0.43, 0.72], shade: [0.11, 0.15, 0.32], air: "#46639b", pulse: "#ffb14a", bloom: 0.9, cut: 0.7 },
@@ -118,6 +126,7 @@ export class Scene {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
     this.renderer.autoClear = false;
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV; // asking makes the browser wait for each one
     this.bare.needsUpdate = true;
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -130,6 +139,14 @@ export class Scene {
     const wide = Math.min(8192, this.renderer.capabilities.maxTextureSize, matchMedia("(max-width: 720px)").matches ? 4096 : 8192);
     const high = Math.round((wide * (SPAN.y - SPAN.x)) / (Math.PI * 2));
     this.panorama = [0, 1].map(() => new THREE.WebGLRenderTarget(wide, high, { depthBuffer: false, wrapS: THREE.RepeatWrapping, colorSpace: THREE.NoColorSpace }));
+    // The browser compiles these side by side, and out of the way.
+    const kit = new THREE.Group(), quads = new THREE.Group(), geometry = this.quad.geometry;
+    kit.add(...MATERIALS.map(([v, f, extra]) => new THREE.Mesh(geometry, raw(v, f, this.u, extra))), new THREE.Mesh(geometry, this.backdrop));
+    quads.add(...[this.sky, this.cloud, this.brush, this.glow].map((m) => new THREE.Mesh(geometry, m)));
+    this.renderer.setRenderTarget(this.shadow);
+    this.renderer.compile(kit, this.camera); this.renderer.compile(quads, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.renderer.compile(new THREE.Mesh(geometry, this.final), this.camera);
     this.u.uBank.value = this.panorama[0].texture;
     this.u.uLoose.value = this.panorama[1].texture;
   }
@@ -250,6 +267,7 @@ export class Scene {
       const kin = grove ? placeOf((place.seed ^ seedOf(o.data.repo)) >>> 0) : place;
       const own = grove ? { ...place, bark: kin.bark, tree: i ? kin.tree : { ...kin.tree, wide: Math.max(1.75, kin.tree.wide), open: Math.max(1.12, kin.tree.open), rise: Math.min(0.6, kin.tree.rise) } } : place;
       const form = grove && i ? forms[(i - 1) % forms.length] : "tree";
+      if (form === "tree") giveRoom(o);
       const body = form === "tree" ? null : embody(o, form, o.leaves[0].lang.tint, kin.seed, 1), space = body ?? embed(o, own), { radius, young } = space;
       const puff = body ? body.tuft : Math.max(radius * 0.036, Math.min(5 + 1.2 * Math.min(1, 500 / o.leaves.length) + 4.5 * young, radius * (0.125 + 0.15 * young))) * (grove ? 1.12 : 1);
       let top = 8, wide = 4;
@@ -399,7 +417,7 @@ export class Scene {
     this.add(this.tree, leaves.g, raw(S.LEAF_VERT, S.LEAF_FRAG, u, { side: THREE.DoubleSide }));
     const flues = k.flues.map((at) => {
       const smoke = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(12).keys()], { iId: [1, (i) => [i]] }), own = { ...u, uFlue: { value: new THREE.Vector3() } };
-      this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, own, { transparent: true, depthWrite: false }), 1, 1);
+      this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, own, clear), 1, 1);
       return { at, u: own };
     });
     this.keep = { k, root, u, flues };
@@ -562,7 +580,6 @@ export class Scene {
     this.u.uFace.value = face;
     this.add(this.world, g, raw(S.HOUSE_VERT, S.HOUSE_FRAG, this.u, { side: THREE.DoubleSide }));
     this.buildLife();
-    const clear = { transparent: true, depthWrite: false };
     const smoke = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(12).keys()], { iId: [1, (i) => [i]] });
     this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, this.u, clear), 1);
     const roll = dice(place.seed + 83);
@@ -574,7 +591,7 @@ export class Scene {
     this.add(this.world, motes.g, raw(S.MOTE_VERT, S.MOTE_FRAG, this.u, clear), 2, 1);
     if (this.calm) return;
     const strip = new THREE.PlaneGeometry(1, 2, 90, 2).translate(0.5, 0, 0), streaks = this.instanced(strip, [...Array(small ? 9 : 15).keys()], { iRnd: [4, (i) => [(i * 0.618 + roll() * 0.2) % 1, roll(), roll(), roll()]] });
-    this.add(this.world, streaks.g, raw(S.STREAK_VERT, S.STREAK_FRAG, this.u, { ...clear, side: THREE.DoubleSide }), 2, 1);
+    this.add(this.world, streaks.g, raw(S.STREAK_VERT, S.STREAK_FRAG, this.u, { ...clear, ...both, forceSinglePass: true }), 2, 1);
   }
   /** The small folk in the grass, and whoever passes in the distance. */
   private buildLife() {
@@ -895,6 +912,36 @@ export class Scene {
     this.final.uniforms.uImage.value = painted.texture;
     this.final.uniforms.uGlow.value = g2.texture;
     this.pass(this.final, null);
+    if (this.onEdges) this.edges();
+  }
+  /** Told the colour along the top and the bottom of the picture, about twice a second. */
+  onEdges: ((top: string, bottom: string) => void) | null = null;
+  private asked: { sync: WebGLSync; buffer: WebGLBuffer; wide: number } | null = null;
+  private wait = 0;
+  /** Reads them back without ever waiting for the graphics card. */
+  private edges() {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext, w = gl.drawingBufferWidth;
+    if (this.asked) {
+      const { sync, buffer, wide } = this.asked, state = gl.clientWaitSync(sync, 0, 0);
+      if (state === gl.TIMEOUT_EXPIRED) return;
+      const px = new Uint8Array(wide * 8);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteBuffer(buffer); gl.deleteSync(sync);
+      this.asked = null;
+      const mean = (from: number) => `rgb(${[0, 1, 2].map((c) => { let n = 0; for (let i = 0; i < wide; i++) n += px[(from + i) * 4 + c]; return Math.round(n / wide); }).join(" ")})`;
+      this.onEdges?.(mean(wide), mean(0));
+    } else if (--this.wait < 0) {
+      this.wait = 30;
+      const buffer = gl.createBuffer()!;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, w * 8, gl.STREAM_READ);
+      gl.readPixels(0, 0, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.readPixels(0, gl.drawingBufferHeight - 1, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, w * 4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.asked = { sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!, buffer, wide: w };
+    }
   }
   /** Draws the scene as the water shows it: turned over at the surface, and cut off below it. */
   private reflect() {
