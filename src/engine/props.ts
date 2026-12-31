@@ -71,7 +71,8 @@ export function copse(s: number, { seed, season, ground: G }: Place): { puffs: P
   const HOME = G.home;
   const roll = dice(seed + 47), puffs: Puff[] = [], stems: { base: THREE.Vector3; tip: THREE.Vector3; girth: number }[] = [];
   const greens = season.bushes;
-  const plant = (x: number, z: number, h: number, color: number) => {
+  const plant = (x: number, z: number, h: number, color: number, hidden = false) => {
+    if (hidden) return void Array.from({ length: 9 }, roll);
     const y = land(x, z, s, G), top = new THREE.Vector3(x, y + h, z);
     stems.push({ base: new THREE.Vector3(x, y - 1, z), tip: top, girth: h * 0.07 / 0.3 });
     const n = 9;
@@ -84,7 +85,8 @@ export function copse(s: number, { seed, season, ground: G }: Place): { puffs: P
     const a = (i / 46) * Math.PI * 2 + roll() * 0.2, r = s * (3.2 + 9 * roll());
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (Math.hypot(x / s - HOME.x, z / s - HOME.z) < 1.1 || pathAt(x, z, s, G) < 0.3) continue;
-    plant(x, z, s * (0.3 + 0.35 * roll()), Math.floor(roll() * greens.length));
+    // The date and commit are written over the near left, so nothing dark grows there.
+    plant(x, z, s * (0.3 + 0.35 * roll()), Math.floor(roll() * greens.length), x < -0.8 * s && x > -5 * s && z > -s);
   }
   // Two that shelter the cottage.
   plant((HOME.x + 0.5) * s, (HOME.z - 0.42) * s, s * 0.6, 1);
