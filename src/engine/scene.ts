@@ -136,6 +136,7 @@ export class Scene {
 
   setMode(mode: Mode) {
     this.mode = mode;
+    this.fresh = true;
     if (this.garden) this.light();
   }
   /** Colours everything for the season, the hour and day or night, and paints the clouds. */
@@ -193,8 +194,11 @@ export class Scene {
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(w, h, false);
     this.targets.forEach((t) => t.dispose());
+    this.fresh = true;
+    // Bright colours in half the memory, where the card can draw to them. Nothing here needs see-through pixels.
+    const light = this.renderer.extensions.has("EXT_color_buffer_float") ? { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } : { type: THREE.HalfFloatType };
     const make = (tw: number, th: number, samples = 0, depth = false) =>
-      new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, resolveDepthBuffer: false });
+      new THREE.WebGLRenderTarget(tw, th, { ...light, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, resolveDepthBuffer: false });
     const q = 4;
     this.targets = [make(w, h, 4, true), make(w, h), make(Math.ceil(w / q), Math.ceil(h / q)), make(Math.ceil(w / q), Math.ceil(h / q))];
     this.mirror?.dispose();
@@ -221,6 +225,7 @@ export class Scene {
     }
     this.stands.forEach((d) => d.tex?.dispose());
     this.garden = garden;
+    this.fresh = true;
     this.beats.clear();
     garden.beats.forEach((list, i) => list.forEach(({ tree, first }) => {
       const own = this.beats.get(tree) ?? this.beats.set(tree, { at: [], first: [] }).get(tree)!;
@@ -780,7 +785,6 @@ export class Scene {
     this.sun.lookAt(x, high / 2, z);
     this.sun.updateMatrixWorld();
     this.sun.updateProjectionMatrix();
-    this.u.uShadowMat.value.multiplyMatrices(this.sun.projectionMatrix, this.sun.matrixWorldInverse);
   }
 
   /** Writes how far, how thick and how lit every limb of one tree is. */
@@ -830,6 +834,9 @@ export class Scene {
     stand.tex.needsUpdate = true;
   }
 
+  /** Set when the next frame must be whole: a new garden, a jump in time, a still. */
+  fresh = true;
+  private turns = 0;
   /** `t` is the moment in the repo's history; `clock` drives the weather. */
   render(t: number, clock: number) {
     if (!this.garden) return;
@@ -857,12 +864,18 @@ export class Scene {
     }
     const r = this.renderer;
     const [main, painted, g1, g2] = this.targets;
-    this.u.uShadow.value = this.bare;
-    r.setRenderTarget(this.shadow);
-    r.clear();
-    r.render(this.tree, this.sun);
-    this.u.uShadow.value = this.shadow.depthTexture;
-    if (this.place.ground.water > -50) this.reflect();
+    // Shadows and reflections take turns while the picture plays, each a sixtieth of a second behind at most.
+    const turn = this.fresh ? -1 : (this.turns = 1 - this.turns);
+    this.fresh = false;
+    if (turn !== 1) {
+      this.u.uShadow.value = this.bare;
+      this.u.uShadowMat.value.multiplyMatrices(this.sun.projectionMatrix, this.sun.matrixWorldInverse);
+      r.setRenderTarget(this.shadow);
+      r.clear();
+      r.render(this.tree, this.sun);
+      this.u.uShadow.value = this.shadow.depthTexture;
+    }
+    if (turn !== 0 && this.place.ground.water > -50) this.reflect();
     r.setRenderTarget(main);
     r.clear();
     r.render(this.stage, this.camera);

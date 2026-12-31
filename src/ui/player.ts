@@ -11,6 +11,10 @@ interface Events {
   hover(h: Hover | null): void;
   moved(away: boolean): void;
 }
+/** More than this many pixels is only ever seen as heat. */
+const MOST = 6e6;
+/** How sharp the picture is drawn, from full to the least a slow device falls back to. */
+const SHARP = [1, 0.8, 0.64];
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Owns the clock and the camera. React only hears about changes. */
@@ -41,6 +45,10 @@ export class Player {
   private cursor: { x: number; y: number } | null = null;
   private off = new AbortController();
   private resize: ResizeObserver;
+  private sharp = 0;
+  private pace: number[] = [];
+  /** What a frame took before the last step down. Zero while nothing is being tried, below zero once settled. */
+  private before = 0;
 
   constructor(private canvas: HTMLCanvasElement, private on: Events) {
     this.art = new Scene(canvas);
@@ -69,8 +77,21 @@ export class Player {
     this.w = Math.max(1, this.canvas.clientWidth);
     this.h = Math.max(1, this.canvas.clientHeight);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.art.setSize(Math.round(this.w * dpr), Math.round(this.h * dpr));
+    const by = dpr * Math.min(1, Math.sqrt(MOST / (this.w * this.h * dpr * dpr))) * SHARP[this.sharp];
+    this.art.setSize(Math.round(this.w * by), Math.round(this.h * by));
     this.dirty = true;
+  }
+  /** Draws a little less sharply when the device can't keep up, unless that turns out not to help. */
+  private watch(ms: number) {
+    // A gap this long is the tab coming back or a garden being planted, not a slow frame.
+    if (this.before < 0 || ms > 250 || this.pace.push(ms) < 45) return;
+    const typical = this.pace.sort((a, b) => a - b)[22];
+    this.pace = [];
+    // Some devices hold every page to 30 frames a second to save power. Fewer pixels won't change that.
+    if (this.before && typical > this.before * 0.88) { this.sharp--; this.before = -1; }
+    else if (typical > 21 && this.sharp < SHARP.length - 1) { this.sharp++; this.before = typical; }
+    else { if (this.before) this.before = -1; return; }
+    this.measure();
   }
 
   /** The same tree data, grown somewhere else, at the same moment. */
@@ -130,11 +151,13 @@ export class Player {
 
   private loop = (now: number) => {
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.1, (now - this.last) / 1000 || 0);
+    const gap = now - this.last, dt = Math.min(0.1, gap / 1000 || 0);
     this.last = now;
     if (this.resting) return;
     const o = this.story;
     if (!o) return;
+    if (!calm()) this.watch(gap);
+    else this.art.fresh = true;
     if (this.playing) {
       this.time += dt * this.speed;
       if (this.time >= o.duration) {
