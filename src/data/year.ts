@@ -10,9 +10,12 @@ import { LoadError } from "./github";
 
 /** Requests a minute, with a little left for one more visitor behind the same address. */
 const ALONE = 10, SIGNED = 28;
+/** With at least this many searches left, a thinner sample now beats a fuller one in a minute. */
+const ENOUGH = 4;
 /** How often one search waits for GitHub to answer again. */
 const WAITS = 2;
-interface Page { total_count: number; items: Found[] }
+/** `spare` is how many more searches GitHub will answer this minute. */
+interface Page { total_count: number; items: Found[]; spare: number }
 
 /** Counts down until GitHub answers searches again. */
 async function pause(seconds: number, say: Say, signal: AbortSignal) {
@@ -32,7 +35,7 @@ async function search(path: string, token: string, login: string, signal: AbortS
     if (signal.aborted) throw e;
     throw new LoadError("Couldn't reach GitHub. Check your connection and try again.");
   }
-  if (res.ok) return (await res.json()) as Page;
+  if (res.ok) return { ...((await res.json()) as Page), spare: Number(res.headers.get("x-ratelimit-remaining") ?? Infinity) };
   if (res.status === 401) throw new LoadError("GitHub rejected that token. Check it, or clear it to continue without one.");
   if (res.status === 422) throw new LoadError(`No GitHub user called ${login}. Check the spelling.`);
   if (res.status === 403 || res.status === 429) {
@@ -76,6 +79,8 @@ export async function loadYear(login: string, year: number, token: string, say: 
     left--;
     if (!first.total_count) { owners = []; first = everywhere; }
   }
+  // Someone who has just looked at another year has fewer searches left.
+  if (first.spare >= ENOUGH) left = Math.min(left, first.spare);
   const close = owners.length > 0, total = first.total_count, pages = Math.ceil(total / 100);
   if (total <= 1000 && pages - 1 <= left) {
     const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => ask(from, to, i + 2)));
