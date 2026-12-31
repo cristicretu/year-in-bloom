@@ -326,6 +326,7 @@ export function App() {
         <p className="credit">
           {garden && <a href={pathTo(people[0])}>{people[0]}'s {YEAR}</a>}
           <a href="https://cretu.dev">Made by Cristian Cretu</a>
+          <a href="https://github.com/cristicretu/year-in-bloom">Code</a>
         </p>
       )}
       {blank && <p className="blank">This browser can't draw the scene, because it has no WebGL. Try another browser, or turn on hardware acceleration.</p>}

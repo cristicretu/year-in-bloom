@@ -136,7 +136,8 @@ main[data-home] footer { visibility: hidden; opacity: 0; }
 .home nav :is(button, a) { pointer-events: auto; color: var(--ink); }
 .credit { position: absolute; left: var(--left); right: var(--right); bottom: calc(20px + var(--under)); display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink); pointer-events: none; }
 .credit a { pointer-events: auto; color: inherit; }
-.credit a:last-child { margin-left: auto; }
+.credit a[href="https://cretu.dev"] { margin-left: auto; }
+@media (max-width: 350px) { .credit a:last-child { display: none; } }
 .blank { position: absolute; inset: 0; margin: auto; height: fit-content; max-width: 340px; text-align: center; }
 
 /* A phone on its side has room for the picture or the words, not all of both. */
