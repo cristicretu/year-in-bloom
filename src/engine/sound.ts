@@ -40,7 +40,7 @@ const TOOLS: Record<Exclude<Tool, "piano">, { parts: [number, number, number][];
 };
 
 export class Sound {
-  readonly ctx: AudioContext;
+  readonly ctx: BaseAudioContext;
   /** Present when recording: the mix as a stream instead of through the speakers. */
   readonly stream?: MediaStream;
   private master: GainNode;
@@ -78,8 +78,18 @@ export class Sound {
   /** When the next pop may fall. */
   private free = 0;
 
-  constructor(tape = false) {
-    const c = (this.ctx = new AudioContext({ latencyHint: tape ? "playback" : "interactive" }));
+  /** Set when the sound is written ahead for a video and worked out afterwards, on a clock moved by `advance`. */
+  private ahead: OfflineAudioContext | null = null;
+  private out: AudioContext | null = null;
+  private clock = 0;
+  private get now() { return this.ahead ? this.clock : this.ctx.currentTime; }
+  private get live() { return !!this.ahead || this.ctx.state === "running"; }
+
+  /** `tape` is true to play into a stream, or the seconds to write ahead. */
+  constructor(tape: boolean | number = false) {
+    if (typeof tape === "number") this.ahead = new OfflineAudioContext(2, Math.ceil(tape * 48000), 48000);
+    else this.out = new AudioContext({ latencyHint: tape ? "playback" : "interactive" });
+    const c = (this.ctx = this.ahead ?? this.out!);
     this.noise = c.createBuffer(1, c.sampleRate * 4, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -102,8 +112,8 @@ export class Sound {
     const lid = c.createWaveShaper();
     lid.curve = Float32Array.from({ length: 2049 }, (_, i) => { const x = i / 1024 - 1, a = Math.abs(x); return Math.sign(x) * (a < 0.65 ? a : 0.65 + 0.2 * Math.tanh((a - 0.65) / 0.2)); });
     this.master.connect(lid);
-    if (tape) {
-      const dest = c.createMediaStreamDestination();
+    if (tape === true) {
+      const dest = this.out!.createMediaStreamDestination();
       lid.connect(dest);
       this.stream = dest.stream;
     } else lid.connect(c.destination);
@@ -178,37 +188,52 @@ export class Sound {
     this.drift = drift;
     this.crickets();
   }
-  private crickets() { this.night.gain.setTargetAtTime(this.mode === "dark" && this.drift !== "snow" ? 1 : 0, this.ctx.currentTime, 0.8); }
+  private crickets() { this.night.gain.setTargetAtTime(this.mode === "dark" && this.drift !== "snow" ? 1 : 0, this.now, 0.8); }
 
-  async start() {
-    await this.ctx.resume();
-    const t = this.ctx.currentTime;
+  private open() {
+    const t = this.now;
     this.master.gain.cancelScheduledValues(t);
     this.master.gain.setTargetAtTime(MASTER, t, 0.3);
     this.nextCall = t + 3;
+  }
+  async start() {
+    await this.out?.resume();
+    this.open();
     clearInterval(this.timer);
     this.timer = window.setInterval(() => { this.write(); this.idle(); }, 60);
   }
+  /** Writes everything up to `to` seconds, in small steps, as when it is heard live. */
+  advance(to: number) {
+    if (!this.clock) this.open();
+    while (this.clock < to) {
+      this.clock = Math.min(to, this.clock + 0.06);
+      this.write();
+      this.idle();
+    }
+  }
+  /** What was written, as sound. */
+  render() { return this.ahead!.startRendering(); }
   /** `fade` is in seconds, to about a third of the level. */
   stop(fade = 0.12) {
-    this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.master.gain.setTargetAtTime(0, this.ctx.currentTime, fade);
+    this.master.gain.cancelScheduledValues(this.now);
+    this.master.gain.setTargetAtTime(0, this.now, fade);
     clearInterval(this.timer);
     this.halt(fade * 3);
-    window.setTimeout(() => this.master.gain.value < 0.02 && this.ctx.state === "running" && void this.ctx.suspend().catch(() => {}), 900);
+    const { out } = this;
+    if (out) window.setTimeout(() => this.master.gain.value < 0.02 && out.state === "running" && void out.suspend().catch(() => {}), 900);
   }
   close() {
     clearInterval(this.timer);
-    void this.ctx.close();
+    void this.out?.close();
   }
 
   /** One step of the story, `u` of the way through it. `heat` is how busy it was, and `pace` how fast the weeks around it went, 0 to 1. */
   play(notes: Note[], pops: Pop[], u: number, heat: number, pace: number) {
-    if (this.ctx.state !== "running") return;
+    if (!this.live) return;
     if (this.step < 0) {
       this.step = 0;
       this.slow = 1.08 - 0.22 * pace;
-      this.due = this.ctx.currentTime + 0.08;
+      this.due = this.now + 0.08;
       this.heat = heat;
     }
     this.far = u;
@@ -223,7 +248,7 @@ export class Sound {
    * and a crowd goes twice as fast, like corn in a pan. No new repo or house is left out; the others give way.
    */
   private pop(p: Pop) {
-    const now = this.ctx.currentTime, half = this.eighth / 2, soon = now + 0.012;
+    const now = this.now, half = this.eighth / 2, soon = now + 0.012;
     let t = this.due;
     while (t - half > soon) t -= half;
     while (t < soon) t += half;
@@ -246,17 +271,17 @@ export class Sound {
   }
   /** Someone under the pointer says who they are. */
   greet(voice: number, pan: number) {
-    if (this.ctx.state === "running") this.hello({ voice, first: true, pan }, this.ctx.currentTime + 0.004, true);
+    if (this.live) this.hello({ voice, first: true, pan }, this.now + 0.004, true);
   }
   private last: Partial<Record<Strike, Note>> = {};
   /** Something under the pointer. */
   hover(step: number, kind: Strike, pan: number) {
-    const now = this.ctx.currentTime;
-    if (this.ctx.state !== "running" || now < this.lastHover) return;
+    const now = this.now;
+    if (!this.live || now < this.lastHover) return;
     this.lastHover = now + 0.05;
     this.sound(kind === "tock" ? "thumb" : "box", this.song.near(kind === "tock" ? step - 5 : step, Math.floor(Math.max(0, this.step) / 8)), now + 0.004, kind === "tock" ? 0.3 : 0.2, pan, 0.4);
   }
-  private breeze(level: number, ease: number) { this.wind.gain.setTargetAtTime(level, this.ctx.currentTime, ease); }
+  private breeze(level: number, ease: number) { this.wind.gain.setTargetAtTime(level, this.now, ease); }
   /** The story has stopped. If it got to its end, so does the tune. */
   rest() {
     if (this.step < 0) return;
@@ -264,11 +289,11 @@ export class Sound {
     this.breeze(1.4, 1.5);
     const done = this.far > 0.97;
     this.halt(done ? 2.4 : 1.1);
-    if (!done || this.ctx.state !== "running") return;
+    if (!done || !this.live) return;
     this.song.end.forEach((n, i) => this.sound(i > 4 ? "box" : i ? "piano" : "bass", n, at + i * 0.085 + 0.012 * i * i, i > 4 ? 0.2 : i ? 0.34 : 0.42, (i - 3) * 0.12, 0.6));
   }
   private halt(fade: number) {
-    this.strings?.stop(this.ctx.currentTime, fade);
+    this.strings?.stop(this.now, fade);
     this.strings = null;
     this.step = -1;
     this.waiting = [];
@@ -278,8 +303,8 @@ export class Sound {
 
   /** Writes the eighths that are about to be heard. */
   private write() {
-    if (this.step < 0 || this.ctx.state !== "running") return;
-    const now = this.ctx.currentTime;
+    if (this.step < 0 || !this.live) return;
+    const now = this.now;
     // After a stall, carry on from here instead of rushing to catch up.
     if (this.due < now - 0.3) this.due = now + 0.05;
     while (this.due < now + 0.16) {
@@ -359,7 +384,7 @@ export class Sound {
     return b;
   }
   private sound(tool: Tool, note: number, t: number, level: number, pan: number, send: number) {
-    const c = this.ctx, now = c.currentTime;
+    const c = this.ctx, { now } = this;
     this.ends = this.ends.filter((e) => e > now);
     if (this.ends.length > 60) return;
     const src = c.createBufferSource(), g = c.createGain(), p = c.createStereoPanner(), s = c.createGain(), dull = c.createBiquadFilter();
@@ -478,7 +503,7 @@ export class Sound {
   }
 
   private idle() {
-    const now = this.ctx.currentTime;
+    const now = this.now;
     if (now < this.nextCall) return;
     this.nextCall = now + rnd(4, 12);
     if (this.drift === "leaves" && Math.random() < 0.6) this.fall();
@@ -486,7 +511,7 @@ export class Sound {
   }
   /** A leaf snaps loose and side-slips down. */
   private fall() {
-    const t = this.ctx.currentTime + 0.02, dur = rnd(0.7, 1.2), v = this.voice(rnd(-0.9, 0.9), 0.3), w = this.hiss(v, t, dur + 0.3, "bandpass", 900, 1.1), hz = rnd(5, 9), n = 24, peak = rnd(0.007, 0.013);
+    const t = this.now + 0.02, dur = rnd(0.7, 1.2), v = this.voice(rnd(-0.9, 0.9), 0.3), w = this.hiss(v, t, dur + 0.3, "bandpass", 900, 1.1), hz = rnd(5, 9), n = 24, peak = rnd(0.007, 0.013);
     const level = new Float32Array(n), band = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1), sway = Math.sin(u * dur * hz * 2 * Math.PI);

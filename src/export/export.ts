@@ -115,14 +115,16 @@ const FORMATS = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc
 export const videoFormat = () =>
   typeof MediaRecorder === "undefined" ? undefined : FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
 
-/** Replays the whole history into a 1080 square recording, in real time. */
+export const SIDE = 1080, BITS = 10_000_000;
+
+/** Draws the whole history into a 1080 square video, frame by frame where the browser can encode one, or else in real time. */
 export async function recordVideo(
   g: Garden, place: Place, mode: Mode, view: Camera, loud: boolean, progress: (u: number) => void, signal: AbortSignal,
 ): Promise<{ blob: Blob; ext: string }> {
   const { story: o, year } = g, type = videoFormat();
   if (!type) throw new Error("unsupported");
   await ready();
-  const S = 1080;
+  const S = SIDE;
   const M = 56;
   const theme = themes[mode];
   const canvas = document.createElement("canvas");
@@ -133,13 +135,15 @@ export async function recordVideo(
   const about = data.startsLate ? "~" : "";
   const digits = about + formatCount(data.commits);
   const length = Math.min(22, Math.max(10, o.duration * 0.6));
-  const hold = 4;
+  const hold = 4, total = length + hold;
 
   let langsFrame = -1;
   let heard = 0;
   let fading = false;
   let shares: Share[] = [];
-  const sound = loud ? new Sound(true) : null;
+  // Safari's recorder can stamp a video with the time since the phone was last restarted, and then nothing plays it.
+  const encode = await encoder(loud);
+  const sound = loud ? new Sound(encode ? total : true) : null;
   const { art, canvas: shot } = studio(g, place, mode, S);
   // The camera walks round as fast as the work went, then slows to a stop.
   const { wind } = g.pace, walk = [0], steps = 200;
@@ -177,22 +181,52 @@ export async function recordVideo(
     fit(ctx, SITE, M, M + 18, 24, 600, 620);
   };
 
-  paint(0, 0);
+  /** Fades the tune out just before the end. */
+  const close = (clock: number) => {
+    if (fading || clock <= total - 1.1) return;
+    fading = true;
+    sound?.stop(0.35);
+  };
+  const film = { canvas, type, total, signal, sound, start: () => { heard = -1; }, // whatever is there on the first day is heard too
+    frame: (clock: number) => { close(clock); paint(Math.min(1, clock / length) * o.duration, clock); progress(clock / total); } };
+  // A phone left alone goes dark in half a minute, which would end it.
+  const awake = await navigator.wakeLock?.request("screen").catch(() => null);
+  try {
+    sound?.setMode(mode);
+    sound?.setSong(place.seed);
+    paint(0, 0);
+    return await (encode ?? record)(film);
+  } finally {
+    void awake?.release();
+    sound?.close();
+    art.dispose();
+    art.renderer.forceContextLoss(); // browsers allow only a few live contexts
+  }
+}
+
+export interface Film { canvas: HTMLCanvasElement; type: string; total: number; signal: AbortSignal; sound: Sound | null; start(): void; frame(clock: number): void }
+
+/** What writes the video, if this browser can encode the picture, and the sound if there is any. */
+async function encoder(loud: boolean) {
+  if (typeof VideoEncoder === "undefined" || (loud && typeof AudioEncoder === "undefined")) return null;
+  const { able, encode } = await import("./encode");
+  return (await able(loud)) ? encode : null;
+}
+
+async function record({ canvas, type, total, signal, sound, start, frame }: Film) {
   const stream = canvas.captureStream(60);
   if (sound) {
-    sound.setMode(mode);
-    sound.setSong(place.seed);
     await sound.start();
     sound.stream!.getAudioTracks().forEach((t) => stream.addTrack(t));
   }
-  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10_000_000 });
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: BITS });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise<void>((ok, no) => {
     rec.onstop = () => ok();
     rec.onerror = () => no(new Error("recorder"));
   });
-  heard = -1; // whatever is there on the first day is heard too
+  start();
   rec.start(1000);
   await new Promise<void>((done) => {
     let clock = 0;
@@ -201,24 +235,16 @@ export async function recordVideo(
       // Frames stop while the tab is hidden, so the clock must not run on.
       clock += Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
-      if (signal.aborted || clock >= length + hold) return done();
-      if (!fading && clock > length + hold - 1.1) {
-        fading = true;
-        sound?.stop(0.35);
-      }
-      paint(Math.min(1, clock / length) * o.duration, clock);
-      progress(clock / (length + hold));
+      if (signal.aborted || clock >= total) return done();
+      frame(clock);
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   });
   rec.stop();
-  sound?.close();
   await stopped;
-  art.dispose();
-  art.renderer.forceContextLoss(); // browsers allow only a few live contexts
   stream.getTracks().forEach((t) => t.stop());
-  if (signal.aborted) throw new DOMException("cancelled", "AbortError");
+  signal.throwIfAborted();
   return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
 }
 

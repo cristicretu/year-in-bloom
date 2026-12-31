@@ -51,6 +51,8 @@ The work decides how much of the tune is heard. Busy weeks bring in the whole ba
 
 Browsers block sound until the first click or key press, so it starts then. Recorded videos include it unless sound is off.
 
+A video is drawn frame by frame, each stamped with its own time, and its sound is worked out separately and added at the end (`src/export/encode.ts`). It runs at 60 frames a second, or 30 on a phone. A browser that can't encode H.264, or AAC when there is sound, records in real time instead. Safari's own recorder is avoided because its files can start at the time since the phone was last restarted, which no player can handle.
+
 ## Data
 
 `scripts/extract-git.mjs` turns a local clone into a preset, using every commit and following renames:
