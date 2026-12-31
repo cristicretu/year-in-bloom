@@ -75,17 +75,47 @@ export const HOURS: Record<string, Hour> = {
     sun: [0.84, 0.4, 0.3], lit: [1.32, 1.06, 0.76], shade: [0.44, 0.46, 0.68], air: "#f0dfd6",
     sky: ["#ffe6b8", "#f0d6cc", "#8dbbe6", "#5287cc"], cloud: ["#b3a8d2", "#f4dccf", "#fff3da", "#fbe2c8"],
   },
+  rose: {
+    sun: [-0.8, 0.42, 0.3], lit: [1.34, 1.02, 0.84], shade: [0.47, 0.42, 0.7], air: "#f0cfd6",
+    sky: ["#ffd2b0", "#f6b9bf", "#b69fdc", "#6a7cc9"], cloud: ["#a58fcb", "#f0bccb", "#fff0dc", "#fbd0c4"],
+  },
+  jade: {
+    sun: [0.66, 0.58, 0.42], lit: [1.24, 1.12, 0.86], shade: [0.36, 0.5, 0.6], air: "#cfe9dc",
+    sky: ["#f4f3cf", "#bfe6d3", "#62bcc8", "#2f83b0"], cloud: ["#8fb8c4", "#dcefe2", "#fffdea", "#e6f3dc"],
+  },
 };
 
 export type LeafShape = "pointed" | "round" | "fan" | "maple" | "slender";
 export type Extra = "windmill" | "fence" | "stones" | "mushrooms" | "lamps" | "sheep" | "hay" | "swing";
-export interface Terrain { home: { x: number; z: number }; a: number; b: number; amp: number }
+/** The lie of the land. */
+export type Lay = "knoll" | "lake" | "terraces" | "peaks" | "coast" | "vale";
+export interface Terrain {
+  lay: Lay;
+  home: { x: number; z: number }; a: number; b: number; amp: number;
+  /** The hill the garden stands on: its height, its reach along and across, and which way it runs. */
+  hill: { tall: number; long: number; wide: number; turn: number };
+  /** Hills of their own: x, z, height, width. */
+  peaks: [number, number, number, number][];
+  /** Which way the land falls to the sea, and how far. */
+  tilt: { x: number; z: number; drop: number };
+  /** Height of one terrace, or 0. */
+  step: number;
+  /** Water level. Far below everything where there is none. */
+  water: number;
+}
+/** What unnamed work is kept in: a town on a floating island, up a crag, or on the back of something asleep. */
+export type Hold = "isle" | "crag" | "giant";
+/** Who passes by in the distance. */
+export type Guest = "whale" | "train" | "koi";
+/** How a grove is laid out around its largest tree. */
+export type Layout = "round" | "ring" | "arc" | "drift";
 export interface Place {
   seed: number;
   season: Season; hour: Hour;
   ground: Terrain;
   house: { wall: string; roof: string; door: string };
   extras: Set<Extra>;
+  hold: Hold; guest: Guest; layout: Layout;
   /** Shifts the mountains and clouds. */
   sky: number;
   bark: { dark: string; light: string; moss: string; bands: number };
@@ -101,6 +131,28 @@ export interface Place {
   };
 }
 
+/** Where nothing is wet. */
+const NONE = -99;
+function layOf(seed: number, side: number): Omit<Terrain, "home" | "a" | "b" | "amp"> & { rough: number } {
+  const roll = dice(seed + 709), between = (a: number, b: number) => a + (b - a) * roll();
+  roll(); roll();
+  const lay = (["knoll", "lake", "lake", "terraces", "peaks", "coast", "coast", "vale"] as const)[Math.floor(roll() * 8)];
+  const hill = { tall: between(0.5, 0.7), long: between(1, 1.35), wide: between(0.85, 1.05), turn: between(-0.5, 0.5) };
+  // Never in front, where the viewer stands.
+  const ring = (n: number, near: number, far: number, low: number, high: number, thin: number, thick: number) =>
+    Array.from({ length: n }, (_, i): [number, number, number, number] => {
+      const a = Math.PI * (1.04 + (0.92 * (i + 0.2 + 0.6 * roll())) / n), r = between(near, far);
+      return [Math.cos(a) * r, Math.sin(a) * r, between(low, high), between(thin, thick)];
+    });
+  const base = { lay, hill, step: 0, water: NONE, tilt: { x: 1, z: 0, drop: 0 }, rough: 1 };
+  if (lay === "lake") return { ...base, hill: { ...hill, tall: between(0.76, 0.9), long: between(1.2, 1.5), wide: between(1, 1.15) }, peaks: ring(4, 8, 13, 0.9, 2.2, 1.6, 2.8), water: -0.5, rough: 0.8 };
+  if (lay === "terraces") return { ...base, hill: { ...hill, tall: between(0.8, 1.05), long: between(1.2, 1.45) }, peaks: ring(4, 6.5, 10, 1.4, 2.7, 2.2, 3.2), step: between(0.15, 0.21) };
+  if (lay === "peaks") return { ...base, peaks: ring(6, 7, 12.5, 1.7, 3.7, 1.1, 1.8) };
+  if (lay === "coast") { const a = between(0.15, 0.75); return { ...base, hill: { ...hill, tall: between(0.4, 0.55) }, peaks: ring(2, 8, 11, 0.8, 1.8, 1.8, 2.6), tilt: { x: -side * Math.cos(a), z: -Math.sin(a), drop: between(1.5, 1.9) }, water: -1.15, rough: 0.8 }; }
+  if (lay === "vale") return { ...base, peaks: [[-between(5.5, 7), -between(2, 4), between(1.6, 2.6), between(2.2, 2.9)], [between(5.5, 7), -between(2, 4), between(1.6, 2.6), between(2.2, 2.9)], ...ring(3, 9, 13, 1.6, 3, 2.2, 3)] };
+  return { ...base, peaks: ring(2, 9, 12, 0.7, 1.6, 2, 3), rough: 1.25 };
+}
+
 export function placeOf(seed: number): Place {
   const roll = dice(seed), pick = <T,>(list: T[]) => list[Math.floor(roll() * list.length)], between = (a: number, b: number) => a + (b - a) * roll();
   // Discarded draws keep neighbouring seeds apart.
@@ -110,9 +162,13 @@ export function placeOf(seed: number): Place {
   const extras = new Set<Extra>(["swing"]);
   const pool: Extra[] = season === "winter" ? ["windmill", "fence", "stones", "lamps", "lamps"] : ["windmill", "fence", "stones", "mushrooms", "lamps", "sheep", ...(season === "spring" ? [] : ["hay" as const])];
   while (extras.size < (season === "winter" ? 4 : 5)) extras.add(pick(pool));
+  const { rough, ...lay } = layOf(seed, side), own = dice(seed + 313), any = <T,>(list: T[]) => list[Math.floor(own() * list.length)];
+  own(); own();
+  const hours = any(["", "", "", "rose", "jade"]);
   return {
-    seed, season: SEASONS[season], hour: HOURS[pick(["noon", "noon", "morning", "golden"])],
-    ground: { home: { x: side * between(1.1, 1.65), z: -between(2.1, 3) }, a: between(0, 6.3), b: between(0, 6.3), amp: between(0.75, 1.35) },
+    seed, season: SEASONS[season], hour: HOURS[((h) => hours || h)(pick(["noon", "noon", "morning", "golden"]))],
+    hold: any<Hold>(["isle", "isle", "crag", "giant", "giant"]), guest: any<Guest>(["whale", "whale", "train", "koi"]), layout: any<Layout>(["round", "ring", "arc", "drift"]),
+    ground: { ...lay, home: { x: side * between(1.1, 1.65), z: -between(2.1, 3) }, a: between(0, 6.3), b: between(0, 6.3), amp: between(0.75, 1.35) * rough },
     house: pick([
       { wall: "#f4e6c8", roof: "#c4573a", door: "#5f7f58" }, { wall: "#f7efe0", roof: "#5b7fa6", door: "#c98a3c" }, { wall: "#efd9b4", roof: "#7d8f52", door: "#a4513b" },
       { wall: "#f6e3da", roof: "#8a5a7c", door: "#4f7c86" }, { wall: "#fbf4e6", roof: "#d59a3e", door: "#4c6f9c" },

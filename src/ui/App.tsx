@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { load, people, plant, presets, thisYear, type Loaded } from "../data/load";
 import { LoadError } from "../data/github";
-import { gardenSeed, unitOf, type Garden } from "../engine/garden";
+import { gardenSeed, UNNAMED, unitOf, type Garden, type Lot } from "../engine/garden";
 import { placeOf, yearPlaceOf, type Place } from "../engine/place";
-import { dateAt, touchesAt, upto, type Story } from "../engine/organism";
+import { dateAt, touchesAt, upto, type Leaf, type Organism, type Story } from "../engine/organism";
 import { Sound } from "../engine/sound";
 import { themes, type Mode } from "../engine/theme";
 import { formatCount, formatDate, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
-import { airOf, notesOf } from "../engine/voice";
+import { airOf, heatOf, notesOf } from "../engine/voice";
 import { Player, type Hover } from "./player";
 
 const TOKEN_KEY = "github-token";
@@ -66,6 +66,7 @@ export function App() {
     if (!heard || !loud || hush) return;
     const s = (sound.current ??= new Sound());
     s.setMode(modeRef.current);
+    s.setSong(place.current.seed);
     void s.start();
     const hide = () => (document.hidden ? s.stop() : void s.start());
     document.addEventListener("visibilitychange", hide);
@@ -73,11 +74,11 @@ export function App() {
   }, [heard, loud, hush]);
   useEffect(() => { if (!playing) sound.current?.rest(); }, [playing]);
   // Neighbours are neighbouring notes, so a sweep over a crown plays a run.
-  const under = hover?.target.leaf ?? hover?.target.limb;
+  const under = hover?.target.leaf ?? hover?.target.limb ?? hover?.target.lot;
   useEffect(() => {
     if (!hover || !under || !loud || !heard) return;
-    const { leaf, of: o } = hover.target, unnamed = (o.data.entries?.[0]?.[0] ?? 0) < 0;
-    sound.current?.hover((leaf ? leaf.file : hover.target.limb!.id) % 10, unnamed || !leaf ? "tock" : o === garden?.bed ? "bud" : "tink", (hover.x / innerWidth) * 2 - 1);
+    const { leaf, limb, lot, of: o } = hover.target;
+    sound.current?.hover((lot ? garden!.town.indexOf(lot) : leaf ? leaf.file : limb!.id) % 10, !leaf ? "tock" : o === garden?.bed ? "bud" : "tink", (hover.x / innerWidth) * 2 - 1);
   }, [under]);
   const toggleSound = () => {
     const on = !(loud && heard);
@@ -104,7 +105,7 @@ export function App() {
     if (date.current!.textContent !== day) date.current!.textContent = day;
     if (frame !== frameRef.current) {
       sound.current?.setAir(airOf(g, place.current, frame));
-      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), time / o.duration);
+      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), time / o.duration, heatOf(g, frame));
       frameRef.current = frame;
       const total = (about && !g.year ? "~" : "") + formatCount(o.data.commits);
       counter.current!.textContent = `${f.gap || about ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}${unit === "commit" ? "" : " contributions"}`;
@@ -165,6 +166,7 @@ export function App() {
       setText(name);
       setHover(null);
       place.current = (got.year ? yearPlaceOf : placeOf)(seed);
+      sound.current?.setSong(seed);
       player.current!.show(g, place.current, !still());
       for (const k of ["user", "year", "repo"]) url.searchParams.delete(k);
       url.searchParams.set(as, name);
@@ -223,6 +225,7 @@ export function App() {
     const seed = Math.floor(Math.random() * 1e6) + 1;
     const g = plant(loaded.current!, seed);
     place.current = (g.year ? yearPlaceOf : placeOf)(seed);
+    sound.current?.setSong(seed);
     gardenRef.current = g;
     lastShares.current = 0;
     setGarden(g);
@@ -270,7 +273,7 @@ export function App() {
   return (
     <main data-away={away || undefined}>
       <canvas ref={canvas} className="stage" role="img"
-        aria-label={year ? `${year.login}'s ${year.year}, a tree for each repo` : story ? `${story.data.repo} grown as a tree on a hill` : "Loading"} />
+        aria-label={year ? `${year.login}'s ${year.year}, something growing for each repo` : story ? `${story.data.repo} grown as a tree on a hill` : "Loading"} />
 
       <header>
         <div className="source">
@@ -360,11 +363,11 @@ export function App() {
           </div>
           <button className="reset" disabled={!away} onClick={() => player.current!.home()}>Reset view</button>
         </div>
-        {(estimated || drawn || sampled || year?.close || (year && shown < everything) || !!garden?.wood || story?.data.cutAt || story?.data.startsLate || behind) && (
+        {(estimated || drawn || sampled || year?.close || (year && shown < everything) || !!garden?.town.length || story?.data.cutAt || story?.data.startsLate || behind) && (
           <p className="note">
             {[
               estimated && `File dates are estimated from snapshots of the file tree.${token ? "" : " Add a token to read real diffs."}`,
-              garden?.wood && `The green wood is work GitHub counts but doesn't name, ${formatCount(garden.lot!)} contributions to a tree.`,
+              garden?.town.length && `The town is work GitHub counts but doesn't name, ${formatCount(garden.lot)} contributions to a house.`,
               year && !sampled && shown < everything && `Drawing ${formatCount(shown)} of ${plural(everything, unit!)}.`,
               sampled && `Drawing ${formatCount(shown)} of ${plural(everything, unit!)}, so counts per repo are estimates.${token ? "" : " Add a token to read more."}`,
               year?.close && `By name, only repos owned by ${year.login} or their public organisations are counted.`,
@@ -401,13 +404,23 @@ function Churn({ story, mode }: { story: Story; mode: Mode }) {
 }
 
 function Details({ hover, user, frame }: { hover: Hover; user?: string; frame: number }) {
-  const { leaf, limb, of: { data } } = hover.target;
+  const { target } = hover;
   const right = hover.x > innerWidth - 360;
   const low = hover.y > innerHeight - 200;
   const style = {
     left: right ? undefined : hover.x + 18, right: right ? innerWidth - hover.x + 18 : undefined,
     top: low ? undefined : hover.y + 16, bottom: low ? innerHeight - hover.y + 16 : undefined,
   };
+  if (target.lot) {
+    const { from, to, n }: Lot = target.lot, a = formatDate(from), b = formatDate(to);
+    return (
+      <aside style={style}>
+        <p className="path">{UNNAMED.name}</p>
+        <p>{plural(n, "contribution")}, {a === b ? a : `${a} to ${b}`}</p>
+      </aside>
+    );
+  }
+  const { limb, of: { data } } = target as { limb?: typeof target.limb; of: Organism }, leaf = target.leaf as Leaf;
   if (user && limb) {
     return (
       <aside style={style}>

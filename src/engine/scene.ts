@@ -1,11 +1,13 @@
 /** Draws a garden as painted trees on a hill. Growth, wind and falling leaves run on the GPU. */
 import * as THREE from "three";
-import { land } from "./land";
-import type { Garden } from "./garden";
-import { bedSpots, plantAll } from "./grove";
+import { floor, PEAKS } from "./land";
+import type { Garden, Lot } from "./garden";
+import { bedSpots, haunts, plantAll } from "./grove";
+import { keepOf, siteOf, type Keep } from "./keep";
+import { embody, KIN, koi, seedling, train, whale, type Form } from "./kin";
 import { dateAt, flowAt, frameAt, girthAt, reachAt, touchesAt, upto, type Leaf, type Limb, type Organism } from "./organism";
 import { dice, placeOf, seasonOn, seedOf, type Place, type Season } from "./place";
-import { copse, grass, ground, homestead, spray, swing, wild } from "./props";
+import { copse, grass, ground, homestead, spray, swing, viaduct, wild } from "./props";
 import * as S from "./shaders";
 import { LIMB_FRAG, LIMB_VERT, TEX } from "./shaders";
 import { embed, type Space } from "./space";
@@ -28,7 +30,7 @@ const raw = (vertexShader: string, fragmentShader: string, uniforms: Record<stri
 const colors = (n: number) => Array.from({ length: n }, () => new THREE.Color());
 const flat = { depthTest: false, depthWrite: false };
 
-export type Target = { of: Organism } & ({ leaf: Leaf; limb?: undefined } | { limb: Limb; leaf?: undefined });
+export type Target = ({ of: Organism; lot?: undefined } & ({ leaf: Leaf; limb?: undefined } | { limb: Limb; leaf?: undefined })) | { lot: Lot; of?: undefined; leaf?: undefined; limb?: undefined };
 type Live = { attr: THREE.InstancedBufferAttribute; leaves: Leaf[]; of: Organism }[];
 /** One tree, where it stands, and the uniforms that are its own. */
 interface Stand {
@@ -36,6 +38,9 @@ interface Stand {
   space: Space;
   place: Place;
   at: THREE.Vector3;
+  form: Form;
+  /** Set when it is not a tree: the body its leaves cover. */
+  skin?: THREE.BufferGeometry;
   /** When its first commit lands. */
   born: number;
   u: Record<string, THREE.IUniform>;
@@ -62,7 +67,7 @@ export class Scene {
   private u: Record<string, THREE.IUniform> = {
     uTime: { value: 0 }, uSpeed: { value: 1 }, uDim: { value: 0 }, uScale: { value: 1 }, uLift: { value: 0 }, uBole: { value: 1 }, uNight: { value: 0 },
     uClock: { value: 0 }, uHaze: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Vector3() }, uShade: { value: new THREE.Vector3() },
-    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uShare: { value: 1 },
+    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uGrow: { value: 1 }, uShare: { value: 1 },
     uShadow: { value: this.bare }, uShadowMat: { value: new THREE.Matrix4() }, uLimbs: { value: null }, uSpray: { value: spray(15, 34) }, uFlue: { value: new THREE.Vector3() },
     /** Where the sun or moon hangs. The moon is seen ahead while its light falls from the side, as a painter would cheat it. */
     uDisc: { value: new THREE.Vector3() },
@@ -70,7 +75,7 @@ export class Scene {
     uBank: { value: null }, uLoose: { value: null },
     uGrass: { value: colors(4) }, uSky: { value: colors(4) }, uCloud: { value: colors(4) }, uBark: { value: colors(3) }, uBands: { value: 0 },
     uPath: { value: new THREE.Color() }, uNear: { value: new THREE.Color() }, uFar: { value: new THREE.Color() }, uMote: { value: new THREE.Color() },
-    uDrift: { value: 0 }, uSnow: { value: 0 }, uTall: { value: 1 }, uSeed: { value: 0 }, uHome: { value: new THREE.Vector2(1, -2) }, uRoll: { value: new THREE.Vector3() },
+    uDrift: { value: 0 }, uSnow: { value: 0 }, uTall: { value: 1 }, uSeed: { value: 0 }, uHome: { value: new THREE.Vector2(1, -2) }, uHill: { value: new THREE.Vector4(0.6, 1, 1, 0) }, uTilt: { value: new THREE.Vector4(1, 0, 0, 0) }, uPeaks: { value: Array.from({ length: PEAKS }, () => new THREE.Vector4(0, 0, 0, 1)) }, uWater: { value: -99 }, uMirror: { value: null }, uFrame: { value: new THREE.Vector2(1, 1) }, uRoll: { value: new THREE.Vector3() },
     uHub: { value: new THREE.Vector3() }, uFace: { value: 0 }, uFoot: { value: 0 }, uSwing: { value: new THREE.Vector4(0, 0, 0, 1e6) },
   };
   private sky = raw(S.QUAD_VERT, S.SKY_FRAG, this.u, flat);
@@ -81,6 +86,10 @@ export class Scene {
   private shadow = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: new THREE.DepthTexture(2048, 2048) });
   private panorama: THREE.WebGLRenderTarget[] = [];
   private targets: THREE.WebGLRenderTarget[] = [];
+  /** What the water sees: the same view from below its surface. */
+  private mirror: THREE.WebGLRenderTarget | null = null;
+  private twin = new THREE.PerspectiveCamera();
+  private keep: { k: Keep; root: THREE.Vector3; u: Record<string, THREE.IUniform>; flues: { at: THREE.Vector3; u: Record<string, THREE.IUniform> }[] } | null = null;
   private garden: Garden | null = null;
   private stands: Stand[] = [];
   /** One unit of scenery, and how far the trees reach in it. */
@@ -92,7 +101,7 @@ export class Scene {
   /** Fewer, larger leaves, so they still read as leaves at the size of a crown. One sheet for each leaf shape. */
   private bold = new Map<string, THREE.Texture>();
   /** Scenery that turns with the season. */
-  private turning: { attr: THREE.InstancedBufferAttribute; list: { color: number }[]; from: "blooms" | "bushes" }[] = [];
+  private turning: { attr: THREE.InstancedBufferAttribute; list: { color: number; tint?: string }[]; from: "blooms" | "bushes" }[] = [];
   private thinning: { attr: THREE.InstancedBufferAttribute; list: { size: number; seed: number }[] } | null = null;
   private day = -1;
   private place: Place = placeOf(1);
@@ -108,6 +117,8 @@ export class Scene {
     this.bare.needsUpdate = true;
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
+    this.camera.layers.enable(1); // what the water does not mirror
+    this.twin.matrixAutoUpdate = this.twin.matrixWorldAutoUpdate = false;
     const wide = Math.min(8192, this.renderer.capabilities.maxTextureSize, matchMedia("(max-width: 720px)").matches ? 4096 : 8192);
     const high = Math.round((wide * (SPAN.y - SPAN.x)) / (Math.PI * 2));
     this.panorama = [0, 1].map(() => new THREE.WebGLRenderTarget(wide, high, { depthBuffer: false, wrapS: THREE.RepeatWrapping, colorSpace: THREE.NoColorSpace }));
@@ -128,7 +139,6 @@ export class Scene {
     if (!this.garden?.year) this.turn(season);
     this.u.uSeed.value = place.sky;
     this.u.uHome.value.set(place.ground.home.x, place.ground.home.z);
-    this.u.uRoll.value.set(place.ground.a, place.ground.b, place.ground.amp);
     this.u.uNight.value = mode === "dark" ? 1 : 0;
     this.u.uSun.value.set(...(l.sun as [number, number, number])).normalize();
     this.u.uDisc.value.copy(mode === "dark" ? new THREE.Vector3(0.07, 0.155, -1).normalize() : this.u.uSun.value);
@@ -161,7 +171,7 @@ export class Scene {
     this.u.uShare.value = season.share;
     for (const { attr, list, from } of this.turning) {
       const tints = season[from].map((h) => new THREE.Color(h));
-      list.forEach((p, i) => { const c = tints[p.color % tints.length]; attr.setXYZ(i, c.r, c.g, c.b); });
+      list.forEach((p, i) => { if (p.tint) return; const c = tints[p.color % tints.length]; attr.setXYZ(i, c.r, c.g, c.b); });
       attr.needsUpdate = true;
     }
     // Wild flowers open and close one by one.
@@ -179,17 +189,29 @@ export class Scene {
       new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     const q = 4;
     this.targets = [make(w, h, 4, true), make(w, h), make(Math.ceil(w / q), Math.ceil(h / q)), make(Math.ceil(w / q), Math.ceil(h / q))];
+    this.mirror?.dispose();
+    this.u.uMirror.value = (this.mirror = make(Math.ceil(w / 2.5), Math.ceil(h / 2.5), 0, true)).texture;
+    this.u.uFrame.value.set(w, h);
     this.camera.aspect = w / h;
     this.final.uniforms.uSize.value.set(w, h);
   }
 
   show(garden: Garden, place: Place) {
+    // A town is landmark enough.
+    if (garden.town.length) { place = { ...place, extras: new Set(place.extras) }; place.extras.delete("windmill"); if (place.hold === "crag" && garden.town.length < 6) place.hold = "isle"; /* A low crag would be lost behind the trees. */ }
     this.place = place;
+    const { ground: G } = place;
+    this.u.uRoll.value.set(G.a, G.b, G.amp);
+    this.u.uHill.value.set(G.hill.tall, G.hill.long, G.hill.wide, G.hill.turn);
+    this.u.uTilt.value.set(G.tilt.x, G.tilt.z, G.tilt.drop, G.step);
+    this.u.uWater.value = G.water;
+    this.u.uPeaks.value.forEach((v: THREE.Vector4, i: number) => v.set(...(G.peaks[i] ?? [0, 0, 0, 1])));
+    this.keep = null;
     for (const scene of [this.tree, this.world]) {
       scene.traverse((m) => m instanceof THREE.Mesh && (m.geometry.dispose(), (m.material as THREE.Material).dispose()));
       scene.clear();
     }
-    this.stands.forEach((d) => d.tex.dispose());
+    this.stands.forEach((d) => d.tex?.dispose());
     this.garden = garden;
     this.frame = -1;
     this.day = -1;
@@ -202,35 +224,42 @@ export class Scene {
     this.u.uShare.value = 1;
     this.u.uSwing.value.set(0, 0, 0, 1e6);
 
-    const grove = !!garden.year;
+    const grove = !!garden.year, deal = dice(place.seed + 211), shuffled = <T,>(list: T[]) => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(deal() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+    // Every place deals its repos a different mix of shapes. The largest is always a tree.
+    const kinds = shuffled([...KIN]), forms = shuffled<Form>(["tree", "tree", "tree", "tree", kinds[0], kinds[1], kinds[2], "balloon", ...(deal() < 0.5 ? ["balloon" as const] : [kinds[3]])]);
     this.stands = garden.trees.map((o, i) => {
       // In a grove each tree is a species of its own, and the largest spreads its crown.
       const kin = grove ? placeOf((place.seed ^ seedOf(o.data.repo)) >>> 0) : place;
       const own = grove ? { ...place, bark: kin.bark, tree: i ? kin.tree : { ...kin.tree, wide: Math.max(1.75, kin.tree.wide), open: Math.max(1.12, kin.tree.open), rise: Math.min(0.6, kin.tree.rise) } } : place;
-      const space = embed(o, own), { radius, young } = space;
-      const puff = Math.max(radius * 0.036, Math.min(5 + 1.2 * Math.min(1, 500 / o.leaves.length) + 4.5 * young, radius * (0.125 + 0.15 * young))) * (grove ? 1.12 : 1);
+      const form = grove && i ? forms[(i - 1) % forms.length] : "tree";
+      const body = form === "tree" ? null : embody(o, form, o.leaves[0].lang.tint, kin.seed, 1), space = body ?? embed(o, own), { radius, young } = space;
+      const puff = body ? body.tuft : Math.max(radius * 0.036, Math.min(5 + 1.2 * Math.min(1, 500 / o.leaves.length) + 4.5 * young, radius * (0.125 + 0.15 * young))) * (grove ? 1.12 : 1);
       let top = 8, wide = 4;
       for (const [l, p] of space.leaves) if (!space.flowers.has(l)) { top = Math.max(top, p.tip.y); wide = Math.max(wide, Math.hypot(p.tip.x, p.tip.z)); }
       const mine = (value: unknown) => ({ value });
       const u = {
-        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
+        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uGrow: mine(1), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
         uBark: mine([own.bark.dark, own.bark.light, own.bark.moss].map((h) => new THREE.Color(h))), uBands: mine(own.bark.bands),
       };
-      return { o, space, place: own, at: u.uRoot.value as THREE.Vector3, born: grove ? o.limbs[0].start : 0, u, data: new Float32Array(0), tex: null as unknown as THREE.DataTexture, girth: (radius * 0.046) / o.girth, puff, top: top + puff, wide: wide + puff * 0.7 };
+      return { o, space, form, skin: body?.skin, place: own, at: u.uRoot.value as THREE.Vector3, born: grove ? o.limbs[0].start : 0, u, data: new Float32Array(0), tex: null as unknown as THREE.DataTexture, girth: (radius * 0.046) / o.girth, puff, top: top + puff, wide: wide + puff * 0.7 };
     });
     const [big] = this.stands;
-    const own = this.stands.slice(0, this.stands.length - garden.wood);
-    this.unit = grove ? Math.max(big.wide / 1.25, Math.sqrt(own.reduce((n, d) => n + d.wide ** 2, 0)) / 1.75) : big.space.unit;
+    this.unit = grove ? Math.max(big.wide / 1.25, Math.sqrt(this.stands.reduce((n, d) => n + d.wide ** 2, 0)) / 1.75) : big.space.unit;
     this.u.uScale.value = this.unit;
-    if (grove) plantAll(this.stands.map((d, i) => ({ wide: d.wide, high: d.top + d.space.bole, wood: i >= own.length })), this.unit, place.ground, this.camera.aspect, place.seed).forEach((v, i) => this.stands[i].at.copy(v));
+    const site = garden.town.length ? siteOf(place, garden.town.length, this.camera.aspect) : null;
+    if (grove) plantAll(this.stands.map((d) => ({ wide: d.wide, high: d.top + d.space.bole })), this.unit, place, this.camera.aspect, site && place.hold !== "isle" ? { x: site.x, z: site.z, r: site.r * 1.05, face: site.x + (place.hold === "giant" ? Math.sign(site.x) * site.r * 0.6 : 0) } : undefined).forEach((v, i) => this.stands[i].at.copy(v));
     this.reach = grove ? Math.max(...this.stands.map((d) => (Math.hypot(d.at.x, d.at.z) + d.wide * 0.6) / this.unit)) * 0.8 : big.space.radius / this.unit;
     this.stands.forEach((d, i) => {
-      this.buildLimbs(d);
-      this.buildFoot(d, i === 0);
+      if (d.skin) this.add(this.tree, d.skin, raw(S.TOWN_VERT, S.HOUSE_FRAG, { ...d.u, uPick: { value: new THREE.Vector4(0, 0, 0, 0) } }, { side: THREE.DoubleSide }));
+      else {
+        this.buildLimbs(d);
+        this.buildFoot(d, i === 0);
+      }
       this.buildLeaves(d);
     });
     this.bed = null;
     if (garden.bed) this.buildBed(garden.bed);
+    if (garden.town.length) this.buildKeep(garden.town);
     this.buildWorld();
     this.buildSpheres();
     this.light();
@@ -340,11 +369,49 @@ export class Scene {
     if (best < Infinity) this.add(this.tree, swing(), raw(S.SWING_VERT, S.HOUSE_FRAG, this.u, { side: THREE.DoubleSide }));
   }
 
-  private add(scene: THREE.Scene, g: THREE.BufferGeometry, m: THREE.Material, order = 0) {
+  /** The town and what carries it. */
+  private buildKeep(town: Lot[]) {
+    const k = keepOf(town, this.unit, this.place, this.camera.aspect), root = k.at.clone(), { season } = this.place;
+    const u: Record<string, THREE.IUniform> = { ...this.u, uRoot: { value: root }, uGrow: { value: 0 }, uLift: { value: 0 }, uPick: { value: new THREE.Vector4(0, 0, 0, 0) }, uCrown: { value: new THREE.Vector3() } };
+    this.add(this.tree, k.solid, raw(S.TOWN_VERT, S.HOUSE_FRAG, u, { side: THREE.DoubleSide }));
+    const leaves = this.instanced(sprays(24), k.sprigs, {
+      iTip: [3, (p) => p.tip.toArray()], iColor: [3, (p) => new THREE.Color(p.tint ?? season.bushes[p.color]).offsetHSL(0, 0, (p.seed - 0.5) * 0.07).toArray()], iLife: [4, (p) => [p.born, 1e6, -1, 0]], iKind: [3, (p) => [1, p.size, p.seed]], iTouch: [1, () => [1]], iFocus: [1, () => [1]],
+    });
+    this.turning.push({ attr: leaves.out.iColor, list: k.sprigs, from: "bushes" });
+    this.add(this.tree, leaves.g, raw(S.LEAF_VERT, S.LEAF_FRAG, u, { side: THREE.DoubleSide }));
+    const flues = k.flues.map((at) => {
+      const smoke = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(12).keys()], { iId: [1, (i) => [i]] }), own = { ...u, uFlue: { value: new THREE.Vector3() } };
+      this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, own, { transparent: true, depthWrite: false }), 1, 1);
+      return { at, u: own };
+    });
+    this.keep = { k, root, u, flues };
+  }
+  /** Its size at a moment: it grows with the work it holds. */
+  private kept(t: number) {
+    const { town, story } = this.garden!;
+    if (!town.length || t < town[0].start) return 0;
+    let i = 0;
+    while (i + 1 < town.length && town[i + 1].start <= t) i++;
+    const next = town[i + 1]?.start ?? story.duration, done = (i + Math.min(1, (t - town[i].start) / Math.max(0.01, next - town[i].start))) / town.length, rise = Math.min(1, (t - town[0].start) / 1.1);
+    return (0.4 + 0.6 * Math.sqrt(done)) * (1 - (1 - rise) ** 3);
+  }
+  private tend(t: number) {
+    if (!this.keep) return;
+    const { k, root, u, flues } = this.keep, clock = this.u.uClock.value as number, g = this.kept(t);
+    root.copy(k.at);
+    if (k.hold === "isle") root.y += Math.sin(clock * 0.42) * this.unit * 0.035;
+    u.uGrow.value = g * (k.hold === "giant" ? 1 + 0.007 * Math.sin(clock * 0.9) : 1);
+    u.uCrown.value.copy(root).setY(root.y + (k.hold === "giant" ? 0.25 : -0.6) * k.wide * g);
+    for (const f of flues) f.u.uFlue.value.copy(f.at).multiplyScalar(g).add(root);
+  }
+
+  /** Layer 1 is left out of reflections. */
+  private add(scene: THREE.Scene, g: THREE.BufferGeometry, m: THREE.Material, order = 0, layer = 0) {
     g.boundingSphere = new THREE.Sphere(); // never culled, so never measured
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
     mesh.renderOrder = order;
+    mesh.layers.set(layer);
     scene.add(mesh);
   }
 
@@ -381,13 +448,12 @@ export class Scene {
       if (out.iTouch) this.touch.push({ attr: out.iTouch, leaves, of: o });
     };
 
-    const stem = new THREE.CylinderGeometry(1, 1, 1, 5, 9, true).translate(0, 0.5, 0);
-    const stems = this.instanced(stem, o.leaves, {
+    const stems = this.instanced(new THREE.CylinderGeometry(1, 1, 1, 5, 9, true).translate(0, 0.5, 0), stand.skin ? [] : o.leaves, {
       iBase: [3, (l) => at(l).base.toArray()], iCtrl: [3, (l) => at(l).ctrl.toArray()], iTip: [3, (l) => at(l).tip.toArray()],
       iKind: [2, (l) => (space.flowers.has(l) ? [0, space.unit * 0.011] : [1, 1])], iLife: [4, life], iFocus: [1, () => [0]],
     });
-    follow(stems.out, o.leaves);
-    this.add(this.tree, stems.g, raw(S.STEM_VERT, S.STEM_FRAG, stand.u, { side: THREE.DoubleSide }));
+    if (!stand.skin) follow(stems.out, o.leaves);
+    if (!stand.skin) this.add(this.tree, stems.g, raw(S.STEM_VERT, S.STEM_FRAG, stand.u, { side: THREE.DoubleSide }));
 
     const crown = o.leaves.filter((l) => !space.flowers.has(l));
     if (crown.length) {
@@ -405,7 +471,7 @@ export class Scene {
     }
 
     const last = (l: Leaf) => l.touchCount[l.touchCount.length - 1];
-    const busy = crown.filter((l) => last(l) >= EARN).sort((a, b) => last(b) - last(a) || a.file - b.file).slice(0, LAMPS);
+    const busy = (stand.skin ? [] : crown).filter((l) => last(l) >= EARN).sort((a, b) => last(b) - last(a) || a.file - b.file).slice(0, LAMPS);
     if (busy.length) {
       const need = Math.max(EARN, Math.min(...busy.map(last)));
       const { g, out } = this.instanced(lantern(), busy, {
@@ -451,7 +517,8 @@ export class Scene {
     const tint = (hex: string) => new THREE.Color(hex).toArray();
     const always = [-20, 1e6, -1, 0];
     this.add(this.world, ground(), raw(S.LAND_VERT, S.LAND_FRAG, this.u, { side: THREE.DoubleSide }));
-    this.add(this.world, grass(s, Math.round((small ? 60000 : 130000) * Math.sqrt(wide)), 2.6 + 0.9 * wide, place), raw(S.GRASS_VERT, S.FLAT_FRAG, this.u, { side: THREE.DoubleSide }));
+    this.add(this.world, grass(s, Math.round((small ? 60000 : 130000) * Math.sqrt(wide)), 2.6 + 0.9 * wide, place), raw(S.GRASS_VERT, S.FLAT_FRAG, this.u, { side: THREE.DoubleSide }), 0, 1);
+    if (place.ground.water > -50) this.add(this.world, ground(), raw(S.WATER_VERT, S.WATER_FRAG, this.u, { side: THREE.DoubleSide }), 0, 1);
     const meadow = wild(s, place), blooms = this.instanced(new THREE.PlaneGeometry(2, 2), meadow, {
       iTip: [3, (b) => b.tip.toArray()], iColor: [3, (b) => tint(season.blooms[b.color])], iLife: [4, () => always], iKind: [3, (b) => [1, b.size, b.seed]], iFocus: [1, () => [0]],
     });
@@ -475,6 +542,7 @@ export class Scene {
     this.u.uHub.value.copy(hub);
     this.u.uFace.value = face;
     this.add(this.world, g, raw(S.HOUSE_VERT, S.HOUSE_FRAG, this.u, { side: THREE.DoubleSide }));
+    this.buildLife();
     const clear = { transparent: true, depthWrite: false };
     const smoke = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array(12).keys()], { iId: [1, (i) => [i]] });
     this.add(this.world, smoke.g, raw(S.SMOKE_VERT, S.SMOKE_FRAG, this.u, clear), 1);
@@ -484,15 +552,36 @@ export class Scene {
     const birds = this.instanced(wings, [...Array(13).keys()], { iRnd: [4, () => [roll(), roll(), roll(), roll()]] });
     this.add(this.world, birds.g, raw(S.BIRD_VERT, S.FLAT_FRAG, this.u, { side: THREE.DoubleSide }));
     const motes = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array({ pollen: 110, petals: 240, leaves: 130, snow: 620 }[place.season.drift]).keys()], { iRnd: [4, () => [roll(), roll(), roll(), roll()]] });
-    this.add(this.world, motes.g, raw(S.MOTE_VERT, S.MOTE_FRAG, this.u, clear), 2);
+    this.add(this.world, motes.g, raw(S.MOTE_VERT, S.MOTE_FRAG, this.u, clear), 2, 1);
+  }
+  /** The small folk in the grass, and whoever passes in the distance. */
+  private buildLife() {
+    const s = this.unit, { place } = this, { guest, ground: G, seed } = place, { folk } = this.garden!, roll = dice(seed + 97), side = Math.sign(G.home.x);
+    const spots = haunts(folk.length, this.stands.map((d) => d.at), s, G, seed);
+    const little = this.instanced(seedling(), spots, {
+      iSpot: [4, ([x, z]) => [x, z, roll(), 0.085 + 0.04 * roll()]], iColor: [3, (_, i) => new THREE.Color(folk[i].color).toArray()], iBorn: [1, (_, i) => [folk[i].start]],
+    });
+    this.add(this.tree, little.g, raw(S.FOLK_VERT, S.HOUSE_FRAG, this.u, { side: THREE.DoubleSide }));
+    const far = (g: THREE.BufferGeometry, ways: number[][], selves: number[][], rails = 0) =>
+      this.add(this.world, this.instanced(g, ways, { iWay: [4, (w) => w], iSelf: [4, (_, i) => selves[i]] }).g, raw(S.GUEST_VERT, S.HOUSE_FRAG, { ...this.u, uRails: { value: rails } }, { side: THREE.DoubleSide }));
+    const high = 3 + 0.5 * roll(), x = side * (1.5 + 0.9 * roll());
+    if (guest === "whale") far(whale(), [[x, high, -5.4, 1.5], [x, high - 0.55, -4.7, 1.7]], [[1.05, 0.05, roll(), 0], [0.42, 0.062, roll(), 0]].map((v, i, all) => (i ? [v[0], all[0][1], all[0][2] - 0.13, 0] : v)));
+    else if (guest === "koi") far(koi(), Array.from({ length: 11 }, () => [x * 0.6 + (roll() - 0.5) * 1.6, high - 0.9 + 1.1 * roll(), -3.4 - 1.8 * roll(), 1.3 + 0.9 * roll()]), Array.from({ length: 11 }, () => [0.24 + 0.2 * roll(), 0.075 + 0.02 * roll(), roll() * 0.45, 0]));
+    else {
+      const z = -6.4 + 0.8 * roll(), y = Math.max(...Array.from({ length: 15 }, (_, i) => floor(i - 7, z, 1, G)).sort((a, b) => a - b).slice(0, 10)) + 0.42;
+      this.add(this.world, viaduct(s, place, z, y), raw(S.HOUSE_VERT, S.HOUSE_FRAG, this.u, { side: THREE.DoubleSide }));
+      far(train(), [[0, y + 0.02, z, 0]], [[0.5, 0, 0.42 + 0.1 * roll(), 0]], 1);
+    }
   }
 
   /** Lights one file or directory and its whole path to the root. */
   setFocus(target: Target | null) {
     if (!target) return;
     this.lit = new Map();
+    if (this.keep) { const seat = target.lot && this.keep.k.seats[this.garden!.town.indexOf(target.lot)]; (this.keep.u.uPick.value as THREE.Vector4).set(seat?.x ?? 0, seat?.y ?? 0, seat?.z ?? 0, seat ? 1 : 0); }
     const chosen = new Set<Leaf>();
-    if (target.leaf) chosen.add(target.leaf);
+    if (target.lot) { /* the light in its windows is enough */ }
+    else if (target.leaf) chosen.add(target.leaf);
     else {
       const walk = (l: Limb) => {
         this.lit.set(l, 1e5);
@@ -500,19 +589,18 @@ export class Scene {
       };
       walk(target.limb);
     }
-    let slot = target.leaf ? target.leaf.slot : target.limb.slot;
-    if (!this.bed || target.of !== this.bed.o) for (let l = target.leaf ? target.leaf.limb : target.limb.parent; l; slot = l.slot, l = l.parent) this.lit.set(l, l.parent ? Math.max(slot, 0.01) : target.leaf?.limb === l ? 0 : 1e5);
+    if (!target.lot) { let slot = target.leaf ? target.leaf.slot : target.limb.slot; if (!this.bed || target.of !== this.bed.o) for (let l = target.leaf ? target.leaf.limb : target.limb.parent; l; slot = l.slot, l = l.parent) this.lit.set(l, l.parent ? Math.max(slot, 0.01) : target.leaf?.limb === l ? 0 : 1e5); }
     for (const { attr, leaves } of this.focusAttrs) {
       leaves.forEach((l, i) => attr.setX(i, chosen.has(l) ? 1 : 0));
       attr.needsUpdate = true;
     }
   }
-  /** Where a tree stands across the frame, from -1 at the left to 1. */
+  /** Where a tree stands across the frame, from -1 at the left to 1. A negative number asks for the town. */
   panOf(tree: number) {
-    const stand = this.stands[tree];
-    return stand ? Math.max(-1, Math.min(1, stand.at.clone().project(this.camera).x)) : 0;
+    const at = tree < 0 ? this.keep?.root : this.stands[tree]?.at;
+    return at ? Math.max(-1, Math.min(1, at.clone().project(this.camera).x)) : 0;
   }
-  setDim(v: number) { this.u.uDim.value = v; }
+  setDim(v: number) { this.u.uDim.value = v; if (this.keep && !v) this.keep.u.uPick.value.w = 0; }
 
   /** Nearest grown file, or failing that directory, to a point given in 0..1 of the frame. */
   pick(x: number, y: number, t: number, reach: number): Target | null {
@@ -533,9 +621,13 @@ export class Scene {
       }
       return false;
     };
-    for (const { o, space, at, ...stand } of this.stands) {
-      const lift = at.y + this.lift({ o, space, at, ...stand }, t);
-      for (const [leaf, p] of space.leaves) if (t > leaf.start + 0.5 && t < leaf.deathTime + 0.8 && test(p.tip.x + at.x, p.tip.y + (space.flowers.has(leaf) ? 0 : lift), p.tip.z + at.z, 0)) best = { of: o, leaf };
+    for (const stand of this.stands) {
+      const { o, space, at } = stand, lift = at.y + this.lift(stand, t), g = this.size(stand, t);
+      for (const [leaf, p] of space.leaves) if (t > leaf.start + 0.5 && t < leaf.deathTime + 0.8 && test(p.tip.x * g + at.x, p.tip.y * g + (space.flowers.has(leaf) ? 0 : lift), p.tip.z * g + at.z, 0)) best = { of: o, leaf };
+    }
+    if (this.keep) {
+      const { k, root } = this.keep, g = this.kept(t);
+      this.garden!.town.forEach((lot, i) => { const h = k.homes[i]; if (t > lot.start + 0.5 && test(root.x + h.x * g, root.y + h.y * g, root.z + h.z * g, 0)) best = { lot }; });
     }
     if (this.bed) for (const [leaf, { tip }] of this.bed.tips) if (t > leaf.start + 0.5 && test(tip.x, tip.y, tip.z, 0)) best = { of: this.bed.o, leaf };
     if (best) return best;
@@ -560,6 +652,10 @@ export class Scene {
       const up = grove ? at.clone().setY(at.y + space.bole) : new THREE.Vector3();
       for (const l of o.leaves) if (!space.flowers.has(l)) items.push({ t: l.start, p: space.leaves.get(l)!.tip.clone().add(up) });
       for (const [l, p] of space.limbs) if (l.parent) for (let i = 0; i < p.n; i += 3) items.push({ t: l.start, p: new THREE.Vector3().fromArray(p.p, i * 3).add(up) });
+    }
+    if (this.keep) {
+      const { k } = this.keep;
+      for (let i = 0; i <= 60; i++) { const t = (i / 60) * duration, g = this.kept(t); if (g > 0) for (const [x, y, z] of [[-1, 0.2, 0], [1, 0.2, 0], [0, 1, 0], [0, 0, 0.6]]) items.push({ t, p: k.at.clone().add(new THREE.Vector3(x * k.wide * g, y * k.high * g, z * k.wide * g)) }); }
     }
     items.sort((a, b) => a.t - b.t);
     const lo = new THREE.Vector3(-8, 0, -8), hi = new THREE.Vector3(8, 8, 8);
@@ -586,21 +682,27 @@ export class Scene {
     return [0, 1, 2, 3, 4].map((c) => this.spheres[i * 5 + c] + (this.spheres[i * 5 + 5 + c] - this.spheres[i * 5 + c]) * (f - i));
   }
   /** Height of the bole: it lengthens as churn passes through it. */
-  private lift({ o, space, born }: Stand, t: number) {
-    const u = Math.max(0, Math.min(1, (t - born) / 0.9));
+  private lift({ o, space, born, form, at }: Stand, t: number) {
+    const u = Math.max(0, Math.min(1, (t - born) / (form === "balloon" ? 2.6 : 0.9)));
+    if (form === "balloon") return space.bole * (0.45 + 0.55 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow)) * u * u * (3 - 2 * u) + Math.sin((this.u.uClock.value as number) * 0.6 + at.x) * this.unit * 0.025;
     return space.bole * (0.34 + 0.66 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow)) * u * u * (3 - 2 * u);
+  }
+
+  /** How grown a creature or a balloon is. Trees do this with their limbs. */
+  private size({ o, skin }: Stand, t: number) {
+    return skin ? 0.5 + 0.5 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow) : 1;
   }
 
   /** `inset` keeps the tree clear of text: fractions of the frame, top and bottom. */
   aim(t: number, cam: Camera, inset = { top: 0.06, bottom: 0.1 }) {
     const [x, z, crown, wide, deep] = this.sphereAt(t);
-    // The viewer climbs as a wood spreads, to see over it: further in a tall frame, which has the room.
-    const pitch = cam.pitch + (this.camera.aspect > 1.25 ? 0.115 : this.camera.aspect > 0.8 ? 0.155 : 0.3) * Math.min(1, this.garden!.wood / 24) * Math.min(1, deep / this.unit / 3) ** 2;
+    // The viewer climbs a little as a town grows behind the trees.
+    const pitch = cam.pitch + (this.place.hold === "isle" ? 0.02 : 0.11) * Math.min(1, this.garden!.town.length / 12) * Math.min(1, deep / this.unit / 2) ** 2;
     const s = this.unit, c = this.camera, grove = !!this.garden!.year, high = grove ? crown : crown + this.lift(this.stands[0], t);
     if (grove) inset = { ...inset, bottom: inset.bottom + 0.045 + Math.min(this.camera.aspect > 1.25 ? 0.09 : 0.03, 0.65 * (pitch - cam.pitch)) };
     const room = 1 - inset.top - inset.bottom;
     const half = Math.tan((c.fov * Math.PI) / 360);
-    const tall = (high / 2 + (grove ? deep * Math.sin(Math.max(0, pitch)) * 0.9 : 0)) / room, broad = wide / (c.aspect * (grove && this.garden!.wood < 12 ? 0.88 : grove && c.aspect <= 1.25 ? 0.95 : grove ? 1 : 0.96)), dist = (Math.max(tall, broad) * 1.04) / half / cam.zoom + (grove ? 0.4 * deep : 0); // what stands nearer looks larger
+    const tall = (high / 2 + (grove ? deep * Math.sin(Math.max(0, pitch)) * 0.9 : 0)) / room, broad = wide / (c.aspect * (grove ? 0.93 : 0.96)), dist = (Math.max(tall, broad) * 1.04) / half / cam.zoom + (grove ? 0.4 * deep : 0); // what stands nearer looks larger
     // Where the width sets the distance there is height to spare, so a grove can sit lower in its frame.
     const sink = grove ? Math.min(1, tall / broad) ** 2 : 1;
     const target = new THREE.Vector3(x, high / 2, z);
@@ -613,14 +715,14 @@ export class Scene {
     const unit = 2 * half * dist;
     c.position.addScaledVector(right, -cam.panX * unit).addScaledVector(up, (cam.panY + ((inset.top - inset.bottom) / 2) * sink) * unit);
     // Never under the hill.
-    c.position.y = Math.max(c.position.y, land(c.position.x, c.position.z, s, this.place.ground) + Math.min(dist * 0.12, s * 0.16));
+    c.position.y = Math.max(c.position.y, floor(c.position.x, c.position.z, s, this.place.ground) + Math.min(dist * 0.12, s * 0.16));
     c.near = Math.max(0.5, dist * 0.02);
     c.far = s * 60 + dist;
     c.updateMatrixWorld();
     c.updateProjectionMatrix();
     this.u.uEye.value.copy(c.position);
     this.u.uHaze.value = dist * 1.1;
-    for (const d of this.stands) d.u.uCrown.value.set(grove ? d.at.x : x, grove ? d.at.y + (d.top + this.lift(d, t)) * 0.52 : high * 0.52, grove ? d.at.z : z);
+    for (const d of this.stands) d.u.uCrown.value.set(grove ? d.at.x : x, grove ? d.at.y + (d.form === "balloon" ? this.lift(d, t) : (d.top + this.lift(d, t)) * 0.52) : high * 0.52, grove ? d.at.z : z);
     c.matrixWorld.extractBasis(this.u.uRight.value, this.u.uUp.value, this.u.uAhead.value);
     this.u.uAhead.value.negate();
     this.u.uRight.value.multiplyScalar(half * c.aspect);
@@ -640,6 +742,8 @@ export class Scene {
   private grow(stand: Stand, t: number) {
     const { o, data, born, u } = stand;
     u.uLift.value = this.lift(stand, t);
+    u.uGrow.value = this.size(stand, t);
+    if (stand.skin) return;
     // A seedling is slender: girth lags behind height for the first moments.
     const slim = stand.girth * (0.16 + 0.84 * Math.min(1, Math.max(0, t - born) / 3.2) ** 1.5);
     u.uFoot.value = t < born ? 0 : girthAt(o, o.limbs[0], t) * slim;
@@ -686,6 +790,7 @@ export class Scene {
     this.u.uClock.value = clock;
     if (year) this.weather(dateAt(story, t));
     for (const stand of this.stands) this.grow(stand, t);
+    this.tend(t);
     const f = frameAt(story, t);
     if (f !== this.frame) {
       this.frame = f;
@@ -708,6 +813,7 @@ export class Scene {
     r.clear();
     r.render(this.tree, this.sun);
     this.u.uShadow.value = this.shadow.depthTexture;
+    if (this.place.ground.water > -50) this.reflect();
     r.setRenderTarget(main);
     r.clear();
     this.pass(this.sky, main);
@@ -730,6 +836,26 @@ export class Scene {
     this.final.uniforms.uGlow.value = g2.texture;
     this.pass(this.final, null);
   }
+  /** Draws the scene as the water shows it: turned over at the surface, and cut off below it. */
+  private reflect() {
+    const { camera: c, twin, renderer: r } = this, W = this.place.ground.water * this.unit;
+    twin.matrixWorldInverse.multiplyMatrices(c.matrixWorldInverse, new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 2 * W, 0, 0, 1, 0, 0, 0, 0, 1));
+    twin.matrixWorld.copy(twin.matrixWorldInverse).invert();
+    twin.projectionMatrix.copy(c.projectionMatrix);
+    const cut = new THREE.Plane(new THREE.Vector3(0, 1, 0), -W + this.unit * 0.004).applyMatrix4(twin.matrixWorldInverse), e = twin.projectionMatrix.elements;
+    const v = new THREE.Vector4(cut.normal.x, cut.normal.y, cut.normal.z, cut.constant);
+    v.multiplyScalar(2 / v.dot(new THREE.Vector4((Math.sign(v.x) + e[8]) / e[0], (Math.sign(v.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14])));
+    e[2] = v.x; e[6] = v.y; e[10] = v.z + 1; e[14] = v.w;
+    twin.projectionMatrixInverse.copy(twin.projectionMatrix).invert();
+    r.setRenderTarget(this.mirror);
+    r.clear();
+    const look = [this.u.uRight, this.u.uUp, this.u.uAhead].map((x) => x.value as THREE.Vector3), flip = () => look.forEach((x) => (x.y = -x.y));
+    flip();
+    this.pass(this.sky, this.mirror);
+    flip();
+    r.render(this.tree, twin);
+    r.render(this.world, twin);
+  }
   private pass(m: THREE.Material, to: THREE.WebGLRenderTarget | null) {
     this.quad.material = m as never;
     this.renderer.setRenderTarget(to);
@@ -737,8 +863,9 @@ export class Scene {
   }
   dispose() {
     [...this.targets, ...this.panorama, this.shadow].forEach((t) => t.dispose());
+    this.mirror?.dispose();
     this.bold.forEach((t) => t.dispose());
-    this.stands.forEach((d) => d.tex.dispose());
+    this.stands.forEach((d) => d.tex?.dispose());
     this.renderer.dispose();
   }
 }

@@ -20,7 +20,7 @@ float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.28 + noise
 
 const COMMON = /* glsl */ `
 precision highp float; precision highp sampler2D;
-uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall;
+uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall, uGrow;
 uniform vec3 uGrass[4]; uniform vec3 uPath;
 uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
 /** Where this tree stands. */
@@ -173,11 +173,11 @@ void main() {
   float g = 1.0 - pow(1.0 - age, 3.0); g *= 1.0 + 0.18 * sin(age * 3.14159);
   float hit = uTime - iLife.z - iLife.w / uSpeed;
   float kick = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.6);
-  float near = mix(aside(iTip), 1.0, iKind.x);
-  float R = near * iKind.y * (1.0 + 0.1 * log2(1.0 + iTouch)) * (1.0 + 0.14 * kick) * (1.0 - 0.42 * uDim * (1.0 - iFocus) * iKind.x);
+  vec3 mid = uRoot + iTip * uGrow + vec3(0.0, uLift * iKind.x, 0.0);
+  float near = mix(aside(mid), 1.0, iKind.x);
+  float R = near * uGrow * iKind.y * (1.0 + 0.1 * log2(1.0 + iTouch)) * (1.0 + 0.14 * kick) * (1.0 - 0.42 * uDim * (1.0 - iFocus) * iKind.x);
   float turn = iKind.z * 6.2832, cs = cos(turn), sn = sin(turn);
   vec3 off = vec3(aOff.x * cs - aOff.z * sn, aOff.y * 0.86, aOff.x * sn + aOff.z * cs);
-  vec3 mid = uRoot + iTip + vec3(0.0, uLift * iKind.x, 0.0);
   vec3 p = mid + off * R * g;
   float blow = gust(p.xz + p.y * 0.4) - 0.35;
   p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uClock * 2.3 + aRnd.y * 40.0), cos(uClock * 1.9 + aRnd.x * 40.0), 0.0) * R * 0.035;
@@ -273,7 +273,9 @@ ${COMMON}
 in vec3 vW, vN; out vec4 o;
 void main() {
   vec3 base = meadow(vW.xz) * 0.86;
-  base = mix(base, uPath * (0.85 + 0.3 * noise(vW.xz / uScale * 30.0)), trodden(vW.xz));
+  base = mix(base, uPath * (0.85 + 0.3 * noise(vW.xz / uScale * 30.0)), max(trodden(vW.xz), 0.9 * smoothstep(0.075, 0.02, vW.y / uScale - uWater + 0.03 * (noise(vW.xz / uScale * 5.0) - 0.5))));
+  // Steep ground shows its rock.
+  base = mix(base, mix(${c("#a5957f")}, ${c("#8c7f70")}, noise(vec2(vW.x + vW.z, vW.y * 3.0) / uScale * 6.0)), smoothstep(0.72, 0.5, normalize(vN).y) * 0.8);
   float lit = smoothstep(0.3, 0.75, dot(normalize(vN), uSun)) * sunlit(vW) * (1.0 - 0.62 * clouds(vW.xz));
   o = vec4(air(tone(base, lit) + warmth(base, vW), distance(uEye, vW)), 1.0);
 }`;
@@ -326,9 +328,9 @@ void main() {
 export const HOUSE_VERT = /* glsl */ `
 ${COMMON}
 uniform vec3 uHub; uniform float uFace;
-in vec3 position, normal, color; in float aLamp, aSpin; out vec3 vW, vN, vC; out float vLamp;
+in vec3 position, normal, color; in float aLamp, aSpin; out vec3 vW, vN, vC; out float vLamp, vHot;
 void main() {
-  vW = position; vN = normal; vC = color; vLamp = aLamp;
+  vW = position; vN = normal; vC = color; vLamp = aLamp; vHot = 0.0;
   if (aSpin > 0.5) {
     // Sails turn in the plane they face.
     vec3 across = vec3(cos(uFace), 0.0, -sin(uFace)), d = position - uHub; float a = uClock * 0.32, x = dot(d, across), out_ = dot(d, vec3(sin(uFace), 0.0, cos(uFace)));
@@ -338,15 +340,103 @@ void main() {
 }`;
 export const HOUSE_FRAG = /* glsl */ `
 ${COMMON}
-in vec3 vW, vN, vC; in float vLamp; out vec4 o;
+in vec3 vW, vN, vC; in float vLamp, vHot; out vec4 o;
 void main() {
   vec3 base = vC * (0.9 + 0.2 * noise(vW.xy * 90.0 / uScale + vW.z * 40.0 / uScale));
-  vec3 n = normalize(vN);
-  base = mix(base, vec3(0.9, 0.94, 1.0), uSnow * smoothstep(0.42, 0.62, n.y) * (1.0 - vLamp));
-  vec3 col = tone(base, smoothstep(0.42, 0.6, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW));
+  vec3 n = normalize(vN); if (dot(n, uEye - vW) < 0.0) n = -n;
+  float lamp = step(0.5, vLamp) * step(vLamp, 1.5), falls = step(1.5, vLamp) * step(vLamp, 2.5), eye = step(2.5, vLamp) * step(vLamp, 3.5) + step(5.5, vLamp);
+  if (vLamp < -0.5) base = meadow(vW.xz - uRoot.xz + uScale * 3.0) * 0.92;
+  if (falls > 0.5) base = mix(vec3(0.62, 0.82, 0.92), vec3(1.0), smoothstep(0.4, 0.7, noise(vec2(vW.x * 60.0, vW.y * 7.0) / uScale + vec2(0.0, uClock * 3.2))));
+  base = mix(base, vec3(0.9, 0.94, 1.0), uSnow * smoothstep(0.42, 0.62, n.y) * (1.0 - lamp) * (1.0 - eye));
+  vec3 col = tone(base, max(smoothstep(0.42, 0.6, dot(n, uSun) * 0.5 + 0.5) * sunlit(vW + n * uScale * 0.006), falls * 0.6)) + warmth(base, vW) * 0.6;
   col = air(col, distance(uEye, vW));
-  col = mix(col, vec3(1.0, 0.6, 0.22) * mix(0.75, 1.9, uNight), vLamp * mix(0.45, 1.0, uNight));
+  // Windows and lanterns. They are lit earlier in the short days.
+  float dusk = max(uNight, uSnow * 0.5);
+  col = mix(col, vec3(1.0, 0.6, 0.22) * mix(0.85, 1.9, dusk), lamp * mix(0.6, 1.0, dusk));
+  col += uPulse * vHot * (0.35 + lamp);
   o = vec4(col, 1.0);
+}`;
+
+/** Anything built that grows, floats or breathes: it stands at uRoot, and each part springs up from its own seat. */
+export const TOWN_VERT = /* glsl */ `
+${COMMON}
+uniform vec4 uPick;
+in vec3 position, normal, color; in float aLamp; in vec4 aSeat; out vec3 vW, vN, vC; out float vLamp, vHot;
+void main() {
+  float k = clamp((uTime - aSeat.w) / 0.8, 0.0, 1.0), up = 1.0 - pow(1.0 - k, 3.0);
+  vec3 d = (position - aSeat.xyz) * vec3(up * (1.0 + 0.2 * sin(k * 3.14159)), up * (1.0 + 0.45 * sin(k * 3.14159)), up * (1.0 + 0.2 * sin(k * 3.14159)));
+  if (abs(aLamp - 3.0) < 0.5) d.y *= mix(1.0, 0.1, step(0.965, fract(uClock * 0.23 + uRoot.x * 0.37 + uRoot.z * 0.11)));
+  vW = uRoot + vec3(0.0, uLift, 0.0) + (aSeat.xyz + d) * uGrow;
+  if (abs(aLamp - 4.0) < 0.5) vW.y = max(vW.y, land(vW.xz));
+  vN = normal; vC = color; vLamp = aLamp; vHot = uPick.w * step(distance(aSeat.xyz, uPick.xyz), uScale * 0.001);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+
+/** The small folk. Each potters round a spot of its own, and hops. */
+export const FOLK_VERT = /* glsl */ `
+${COMMON}
+in vec3 position, normal, color; in float aLamp; in vec4 iSpot; in vec3 iColor; in float iBorn;
+out vec3 vW, vN, vC; out float vLamp, vHot;
+void main() {
+  float age = clamp((uTime - iBorn - 0.4) / 0.9, 0.0, 1.0), size = uScale * iSpot.w * (1.0 - pow(1.0 - age, 3.0)) * (1.0 + 0.3 * sin(age * 3.14159));
+  // It walks a while, then stops to look about.
+  float t = uClock * 0.16 + iSpot.z * 40.0, go = smoothstep(-0.25, 0.35, sin(t * 1.7)), a = t + 0.55 * sin(t * 1.7 + 3.14159) + iSpot.z * 9.0, r = 0.1 + 0.12 * fract(iSpot.z * 7.7);
+  vec2 g = (iSpot.xy + vec2(cos(a), sin(a)) * r) * uScale;
+  float hop = abs(sin(uClock * 6.5 + iSpot.z * 20.0)) * go, face = mix(-1.35 + sin(uClock * 0.5 + iSpot.z * 30.0) * 0.8, -(a + 1.5708), go);
+  float cs = cos(face), sn = sin(face); mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+  vec3 p = position; p.y *= 1.0 + 0.1 * hop - 0.05 * go; p.z += sin(uClock * 6.5 * 0.5 + iSpot.z * 20.0) * 0.12 * p.y * go;
+  vW = vec3(g.x, land(g) + hop * size * 0.22, g.y) + turn * p * size;
+  vN = turn * normal; vC = abs(aLamp - 5.0) < 0.5 ? iColor : color; vLamp = aLamp; vHot = 0.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+
+/** Those who pass by: swimmers that wander across the sky, or a train that keeps to its line. */
+export const GUEST_VERT = /* glsl */ `
+${COMMON}
+uniform float uRails;
+in vec3 position, normal, color; in float aLamp; in vec4 iWay; in vec4 iSelf; out vec3 vW, vN, vC; out float vLamp, vHot;
+void main() {
+  vec3 p = position; float t = uClock * iSelf.y + iSelf.z * 6.2832, size = iSelf.x, yaw = 0.0; vec3 at;
+  if (uRails > 0.5) at = vec3(mod(uClock * 0.42 + iSelf.z * 34.0, 34.0) - 17.0, iWay.yz);
+  else {
+    // A long slow oval, nose first.
+    vec2 dir = vec2(-sin(t) * iWay.w, cos(t) * iWay.w * 0.28);
+    at = iWay.xyz + vec3(cos(t) * iWay.w, 0.12 * sin(uClock * 0.35 + iSelf.z * 9.0), sin(t) * iWay.w * 0.28); yaw = atan(-dir.y, dir.x);
+    float beat = uClock * (0.7 + 0.9 / (0.6 + size)), tail = clamp(0.35 - p.x, 0.0, 2.0);
+    if (size > 0.45) p.y += sin(beat - p.x * 1.5) * 0.075 * tail * tail + sin(beat + 1.0) * 0.4 * max(0.0, abs(p.z) - 0.3) * step(-0.5, p.x);
+    else p.z += sin(beat * 2.6 + p.x * 5.0) * 0.2 * tail * tail;
+  }
+  float cs = cos(yaw), sn = sin(yaw); mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
+  vW = (at + turn * p * size) * uScale; vN = turn * normal; vLamp = aLamp; vHot = 0.0;
+  vC = abs(aLamp - 5.0) < 0.5 ? mix(vec3(1.0, 0.96, 0.9), vec3(0.93, 0.26, 0.09), smoothstep(0.5, 0.56, noise(position.xz * 5.0 + iSelf.z * 50.0 + position.y * 3.0))) : color;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
+}`;
+
+/** Still water that carries the picture upside down, broken by slow ripples. */
+export const WATER_VERT = /* glsl */ `
+${COMMON}
+in vec3 position; out vec3 vW;
+void main() { vW = vec3(position.x, uWater, position.z) * uScale; gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
+export const WATER_FRAG = /* glsl */ `
+${COMMON}
+uniform sampler2D uMirror; uniform vec2 uFrame; in vec3 vW; out vec4 o;
+void main() {
+  vec2 u = vW.xz / uScale; float far = distance(uEye, vW) / uScale, ice = smoothstep(0.55, 1.0, uSnow);
+  float a = noise(u * vec2(3.0, 9.0) + vec2(uClock * 0.12, uClock * 0.3)) - 0.5, b = noise(u * vec2(9.0, 26.0) - vec2(uClock * 0.2, uClock * 0.42)) - 0.5;
+  vec2 bend = vec2(a * 0.35 + b * 0.25, a + b * 0.7) * 0.02 * (1.0 - 0.85 * ice) / (0.6 + 0.12 * far);
+  vec3 seen = texture(uMirror, gl_FragCoord.xy / uFrame + bend).rgb;
+  float depth = uWater - land(vW.xz) / uScale, look = 1.0 - max(0.0, normalize(uEye - vW).y);
+  vec3 deep = mix(mix(${c("#3f9aa6")}, ${c("#2f7396")}, smoothstep(0.05, 0.6, depth)), ${c("#1b2f5c")}, uNight);
+  deep *= mix(1.0, 0.75 + 0.5 * sunlit(vW), 1.0 - uNight);
+  vec3 col = mix(deep, seen, 0.34 + 0.6 * pow(look, 3.0));
+  // Light lies on the ripples in short strokes.
+  col += mix(uLit * 0.35, vec3(0.45, 0.55, 0.8) * 0.35, uNight) * smoothstep(0.25, 0.42, b + a * 0.4) * smoothstep(14.0, 3.0, far) * (1.0 - ice);
+  col = mix(col, tone(vec3(0.86, 0.92, 0.97) * (0.93 + 0.1 * fbm(u * 2.2)), sunlit(vW)), ice * 0.62);
+  // Two soft lines where it laps the shore.
+  float lap = depth + 0.012 * sin(uClock * 0.9 + noise(u * 3.0) * 6.0) + 0.02 * a;
+  float foam = smoothstep(0.022, 0.012, abs(lap - 0.012)) + 0.45 * smoothstep(0.012, 0.004, abs(lap - 0.062));
+  col = mix(col, tone(vec3(1.0, 1.0, 0.97), 0.9), clamp(foam, 0.0, 1.0) * 0.75);
+  o = vec4(air(col, distance(uEye, vW)), 1.0);
 }`;
 
 export const SMOKE_VERT = /* glsl */ `
@@ -358,6 +448,7 @@ void main() {
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   p += (right * position.x + up * position.y) * uScale * (0.018 + 0.085 * k);
   vP = position; vA = smoothstep(0.0, 0.1, k) * (1.0 - k) * 0.5;
+  p = mix(uFlue, p, uGrow);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 export const SMOKE_FRAG = /* glsl */ `
@@ -377,7 +468,7 @@ void main() {
   float k = fract(iRnd.z * 7.0 + uClock * (0.035 + 0.03 * iRnd.w));
   g += falls * vec2(k * 0.9 - 0.4, 0.1 * sin(k * 20.0 + iRnd.x * 9.0));
   float y = mix(0.05 + iRnd.z * mix(1.3, 0.5, uNight) + 0.05 * sin(t * 5.0 + iRnd.x * 20.0), (1.0 - k) * 3.2, falls);
-  vec3 p = vec3(g.x, 0.0, g.y) * uScale; p.y = land(p.xz) + y * uScale;
+  vec3 p = vec3(g.x, 0.0, g.y) * uScale; p.y = max(land(p.xz), uWater * uScale) + y * uScale;
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   float turn = (uClock * (0.6 + iRnd.w) + iRnd.x * 6.0) * step(0.5, uDrift);
   vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (position * vec2(1.0, mix(1.0, 0.35 + 0.35 * abs(sin(turn * 1.3)), step(1.5, uDrift) * falls)));
@@ -410,14 +501,14 @@ void main() {
 /** The swing hangs from a real limb, and appears once that limb has grown out. */
 export const SWING_VERT = /* glsl */ `
 ${COMMON}
-uniform vec4 uSwing; in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp;
+uniform vec4 uSwing; in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp, vHot;
 void main() {
   vec3 top = uRoot + vec3(uSwing.x, uSwing.y + uLift, uSwing.z);
   float seat = land(top.xz) + uScale * 0.1, drop = top.y - seat;
   float on = smoothstep(0.0, 0.8, uTime - uSwing.w) * step(uScale * 0.25, drop), a = 0.11 * sin(uClock * 1.15) + 0.05 * (gust(top.xz) - 0.4), k = 1.0 - position.y;
   vW = vec3(top.x, mix(seat, top.y, position.y), top.z) + vec3(position.x, 0.0, position.z) * uScale * 0.05 * on;
   vW += vec3(0.35, 0.0, 1.0) * sin(a) * drop * k * on; vW.y += (1.0 - cos(a)) * drop * k + (1.0 - on) * drop * k;
-  vN = normal; vC = color; vLamp = 0.0;
+  vN = normal; vC = color; vLamp = 0.0; vHot = 0.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
 

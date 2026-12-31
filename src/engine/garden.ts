@@ -11,10 +11,12 @@ export interface Garden {
   trees: Organism[];
   /** Commits to repos too small for a tree. They flower in the grass. */
   bed: Organism | null;
-  /** How many of the last trees are the wood: a year's work that GitHub counts but doesn't name. */
-  wood: number;
-  /** Contributions each of those stands for. */
-  lot?: number;
+  /** A year's work that GitHub counts but doesn't name, as houses in a town. */
+  town: Lot[];
+  /** Contributions each house stands for. */
+  lot: number;
+  /** Everyone small who lives here, by who they look after: a repo, or a language. */
+  folk: { color: string; start: number }[];
   /** Set for a person's year. */
   year: YearData | null;
   /** The busiest days, by frame. */
@@ -22,9 +24,16 @@ export interface Garden {
   count: (frame: number) => Share[];
 }
 
+/** One house. */
+export interface Lot { n: number; /** First and last day, in Unix seconds. */ from: number; to: number; /** Seconds into the story. */ start: number }
+
+/** At most this many folk. */
+const FOLK = 26;
+
 export function repoGarden(data: Dataset): Garden {
   const o = grow(data);
-  return { story: o, trees: [o], bed: null, wood: 0, year: null, feasts: new Set(), count: languageCounter(data) };
+  const folk = o.byLanguage.slice(0, 12).map(({ lang, leaves }) => ({ color: lang.tint, start: Math.min(...leaves.map((l) => l.start)) }));
+  return { story: o, trees: [o], bed: null, town: [], lot: 0, folk, year: null, feasts: new Set(), count: languageCounter(data) };
 }
 
 /** At most this many trees; a repo needs this many commits to be one. */
@@ -39,12 +48,12 @@ const LENGTH = 38;
 const LAMPS = 12, BUSY = 8;
 const DAY = 86400;
 const PALETTE = ["#f4a3bf", "#6f9be8", "#f2913f", "#58b9a4", "#f3c443", "#b287dc", "#e0604d", "#9acb4f", "#79c3e6", "#d977a8", "#c9a06c", "#7c86d6"];
-/** One tree of the wood stands for this many contributions, or more for the very busiest years. */
-const GROVE = 200;
-const WOOD = 64;
-/** The wood, in the greens of the month each tree grew. */
-const GREENS = ["#86a99c", "#8bb093", "#97bd7f", "#a5cb6d", "#90c05b", "#74b053", "#5d9d50", "#569563", "#849f50", "#b5a24c", "#a98f55", "#50897a"];
-const UNNAMED: Language = { name: "Private and other", tint: "#74b053" };
+/** What one house can stand for: the first of these that keeps the town a hamlet, whatever the year. */
+const HOUSE = [200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+const HOUSES = 14;
+/** Fewer than this don't make a house. They flower in the grass. */
+const SOME = 20;
+export const UNNAMED: Language = { name: "Private and other", tint: "#ffc861" };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const week = new Intl.DateTimeFormat("en", { day: "numeric", month: "long", timeZone: "UTC" });
 
@@ -82,10 +91,13 @@ export function yearGarden(year: YearData, seed: number): Garden {
   const scale = year.commits.length ? year.total / year.commits.length : 1, worth = (r: number) => (r < 0 ? 1 : scale);
   const all = Math.round(year.total + extra.length);
   const frames = (): Frame[] => Array.from({ length: days }, (_, i) => ({ n: 0, sha: "", t: jan + (i + 0.5) * DAY, s: "", k: 0, c: [] }));
-  const lot = Math.max(GROVE, Math.ceil(extra.length / WOOD)), woods = Math.max(tall.length || !extra.length ? 0 : 1, Math.round(extra.length / lot));
-  const lots = Array.from({ length: woods }, (_, i) => extra.slice(i * lot, i + 1 === woods ? undefined : (i + 1) * lot));
-  const groups = [...sizes.map((s) => s.n), ...lots.map((m) => m.length)], spared = groups.reduce((n, g) => n + Math.min(SPARED, g), 0);
-  const every = Math.max(1, (commits.length - spared) / Math.max(1, LEAVES - spared));
+  const lot = HOUSE.find((n) => extra.length / n <= HOUSES) ?? Math.ceil(extra.length / HOUSES), houses = extra.length < SOME ? 0 : Math.max(1, Math.round(extra.length / lot));
+  const town = Array.from({ length: houses }, (_, i): Lot => {
+    const mine = extra.slice(i * lot, i + 1 === houses ? undefined : (i + 1) * lot);
+    return { n: mine.length, from: mine[0][1], to: mine[mine.length - 1][1], start: frameTime[dayOf(mine[0][1])] };
+  });
+  const named = year.commits.length, spared = sizes.reduce((n, g) => n + Math.min(SPARED, g.n), 0);
+  const every = Math.max(1, ((named || extra.length) - spared) / Math.max(1, LEAVES - spared));
   const plant = (mine: YearCommit[], color: Language, crown: boolean): Organism => {
     const kept = every > 1 ? mine.filter((_, i) => i < SPARED || Math.floor(i / every) !== Math.floor((i - 1) / every)) : mine;
     const months = new Set(kept.map((c) => new Date(c[1] * 1000).getUTCMonth()));
@@ -104,10 +116,10 @@ export function yearGarden(year: YearData, seed: number): Garden {
     return { ...grow({ repo: color.name, source: "github", commits: mine.length, files, moved: {}, frames: steps, entries: kept }, { clock, color, flowers: !crown }) };
   };
   const trees = tall.map(({ i }) => plant(year.commits.filter(([r]) => r === i), colors.get(i)!, true));
-  const wood = lots.map((list) => plant(list, { ...UNNAMED, tint: GREENS[new Date(list[list.length >> 1][1] * 1000).getUTCMonth()] }, true));
-  trees.push(...wood);
+  // With nothing public to show, the tree is the same work as the town, a leaf at a time.
+  if (!trees.length) trees.push(plant(extra, { ...UNNAMED, tint: "#74b053" }, true));
   const small = new Set(sizes.filter((s) => !tall.includes(s)).map((s) => s.i));
-  const loose = commits.filter((c) => (c[0] < 0 ? !lots.length : small.has(c[0])));
+  const loose = commits.filter((c) => (c[0] < 0 ? !houses && named > 0 : small.has(c[0])));
   const bed = loose.length ? plant(loose, { name: "", tint: "#ffffff" }, false) : null;
   colors.set(-1, UNNAMED);
   if (bed) for (const l of bed.leaves) l.lang = colors.get(bed.data.entries![l.file][0])!;
@@ -146,7 +158,10 @@ export function yearGarden(year: YearData, seed: number): Garden {
     for (let i = 0; i <= frame; i++) for (const [f] of whole[i].c) { const r = commits[f][0], l = colors.get(r)!; n.set(l, (n.get(l) ?? 0) + worth(r)); }
     return [...n].map(([lang, count]) => ({ lang, count: Math.max(1, Math.round(count)) })).sort((a, b) => b.count - a.count);
   };
-  return { story: { data, ...clock }, trees, bed, wood: wood.length, lot, year, feasts: new Set(busy.keys()), count: upTo };
+  const seen = new Map<number, number>();
+  for (const [r, at] of year.commits) if (!seen.has(r)) seen.set(r, frameTime[dayOf(at)]);
+  const folk = [...seen].slice(0, FOLK).map(([r, start]) => ({ color: colors.get(r)!.tint, start }));
+  return { story: { data, ...clock }, trees, bed, town, lot, folk, year, feasts: new Set(busy.keys()), count: upTo };
 }
 
 /** What the profile counts beyond the commits that can be read: private work, reviews, issues. One entry each, with no name. */

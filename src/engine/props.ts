@@ -1,6 +1,7 @@
 /** Geometry that is not data: the hill, grass, wild flowers, far trees, the cottage and what stands around it. */
 import * as THREE from "three";
-import { along, land, pathAt } from "./land";
+import { Kit, dim } from "./kit";
+import { along, dry, floor, land, pathAt } from "./land";
 import { dice, type LeafShape, type Place } from "./place";
 
 /** Rings that widen with distance, in crown widths. */
@@ -36,7 +37,7 @@ export function grass(s: number, count: number, reach: number, { seed, ground: G
     const a = roll() * Math.PI * 2, r = s * (0.015 + reach * roll() ** 0.78);
     const x = Math.cos(a) * r, z = Math.sin(a) * r, keep = roll();
     const way = pathAt(x, z, s, G);
-    if (way < 0.05 + keep * 0.025 || Math.hypot(x / s - HOME.x, z / s - HOME.z) < 0.27) continue;
+    if (!dry(x, z, s, G) || way < 0.05 + keep * 0.025 || Math.hypot(x / s - HOME.x, z / s - HOME.z) < 0.27) continue;
     pos.push(x, land(x, z, s, G) - s * 0.002, z);
     rnd.push(roll(), (0.55 + 0.75 * roll()) * (way < 0.11 ? 0.6 : 1) * (1 + (0.25 * r) / s), roll(), roll());
   }
@@ -57,7 +58,7 @@ export function wild(s: number, { seed, season, ground: G }: Place): Bloom[] {
     for (let i = 0; i < n; i++) {
       const b = roll() * Math.PI * 2, q = s * 0.17 * Math.sqrt(roll());
       const x = cx + Math.cos(b) * q, z = cz + Math.sin(b) * q;
-      if (pathAt(x, z, s, G) < 0.08) continue;
+      if (pathAt(x, z, s, G) < 0.08 || !dry(x, z, s, G)) continue;
       out.push({ tip: new THREE.Vector3(x, land(x, z, s, G) + s * (0.028 + 0.022 * roll()), z), color, size: s * (0.0075 + 0.005 * roll()), seed: roll() });
     }
   }
@@ -84,9 +85,9 @@ export function copse(s: number, { seed, season, ground: G }: Place): { puffs: P
   for (let i = 0; i < 54; i++) {
     const a = (i / 46) * Math.PI * 2 + roll() * 0.2, r = s * (3.2 + 9 * roll());
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (Math.hypot(x / s - HOME.x, z / s - HOME.z) < 1.1 || pathAt(x, z, s, G) < 0.3) continue;
-    // The date and commit are written over the near left, so nothing dark grows there.
-    plant(x, z, s * (0.3 + 0.35 * roll()), Math.floor(roll() * greens.length), x < -0.8 * s && x > -5 * s && z > -s);
+    if (!dry(x, z, s, G, 0.06) || Math.hypot(land(x + 0.1 * s, z, s, G) - land(x, z, s, G), land(x, z + 0.1 * s, s, G) - land(x, z, s, G)) > 0.075 * s || Math.hypot(x / s - HOME.x, z / s - HOME.z) < 1.1 || pathAt(x, z, s, G) < 0.3) continue;
+    // The captions are written over the near corners, so nothing dark grows there.
+    plant(x, z, s * (0.3 + 0.35 * roll()), Math.floor(roll() * greens.length), Math.abs(x) > 0.8 * s && Math.abs(x) < 6 * s && z > -s);
   }
   // Two that shelter the cottage.
   plant((HOME.x + 0.5) * s, (HOME.z - 0.42) * s, s * 0.6, 1);
@@ -94,81 +95,27 @@ export function copse(s: number, { seed, season, ground: G }: Place): { puffs: P
   return { puffs, stems };
 }
 
-/** Collects flat-coloured triangles, drawn in the frame of whatever is being built. */
-class Kit {
-  private pos: number[] = []; private nor: number[] = []; private col: number[] = []; private lamp: number[] = []; private spin: number[] = [];
-  private at = new THREE.Vector3(); private cs = 1; private sn = 0; private u = 1;
-  /** Marks what follows as turning with the windmill's sails. */
-  turning = 0;
-  place(x: number, y: number, z: number, turn: number, unit: number) {
-    this.at.set(x, y, z); this.cs = Math.cos(turn); this.sn = Math.sin(turn); this.u = unit;
-  }
-  world(x: number, y: number, z: number) {
-    return new THREE.Vector3(x * this.cs + z * this.sn, y, -x * this.sn + z * this.cs).multiplyScalar(this.u).add(this.at);
-  }
-  tri(pts: number[][], color: string, glow = 0) {
-    const c = new THREE.Color(color), [a, b, d] = pts.map((p) => this.world(p[0], p[1], p[2]));
-    const n = new THREE.Vector3().crossVectors(b.clone().sub(a), d.clone().sub(a)).normalize();
-    for (const p of [a, b, d]) { this.pos.push(p.x, p.y, p.z); this.nor.push(n.x, n.y, n.z); this.col.push(c.r, c.g, c.b); this.lamp.push(glow); this.spin.push(this.turning); }
-  }
-  quad(a: number[], b: number[], c: number[], d: number[], color: string, glow = 0) { this.tri([a, b, c], color, glow); this.tri([a, c, d], color, glow); }
-  box(x: number, y: number, z: number, w: number, h: number, d: number, color: string, glow = 0) {
-    const X = x + w, Y = y + h, Z = z + d;
-    this.quad([x, y, Z], [X, y, Z], [X, Y, Z], [x, Y, Z], color, glow);
-    this.quad([X, y, z], [x, y, z], [x, Y, z], [X, Y, z], color, glow);
-    this.quad([X, y, Z], [X, y, z], [X, Y, z], [X, Y, Z], color, glow);
-    this.quad([x, y, z], [x, y, Z], [x, Y, Z], [x, Y, z], color, glow);
-    this.quad([x, Y, Z], [X, Y, Z], [X, Y, z], [x, Y, z], color, glow);
-  }
-  /** A turned shape: radius and height pairs from the bottom up, coloured per band. */
-  lathe(x: number, z: number, profile: [number, number][], colors: string[], sides = 12) {
-    for (let i = 0; i + 1 < profile.length; i++) {
-      const [r, y] = profile[i], [R, Y] = profile[i + 1], color = colors[Math.min(i, colors.length - 1)];
-      for (let j = 0; j < sides; j++) {
-        const a = (j / sides) * Math.PI * 2, b = ((j + 1) / sides) * Math.PI * 2;
-        const p = (q: number, t: number, h: number) => [x + Math.sin(t) * q, h, z + Math.cos(t) * q];
-        this.quad(p(r, a, y), p(r, b, y), p(R, b, Y), p(R, a, Y), color);
-      }
-    }
-  }
-  /** A lumpy ball: boulders, fleece. */
-  lump(x: number, y: number, z: number, w: number, h: number, d: number, color: string, rough: number, roll: () => number) {
-    const g = new THREE.IcosahedronGeometry(1, 1), p = g.getAttribute("position"), seen = new Map<string, number>();
-    const pts: number[][] = [];
-    for (let i = 0; i < p.count; i++) {
-      const key = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => v.toFixed(2)).join();
-      if (!seen.has(key)) seen.set(key, 1 - rough * roll());
-      const k = seen.get(key)!;
-      pts.push([x + p.getX(i) * w * k, y + p.getY(i) * h * k, z + p.getZ(i) * d * k]);
-    }
-    for (let i = 0; i < pts.length; i += 3) this.tri(pts.slice(i, i + 3), color);
-    g.dispose();
-  }
-  geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute("aLamp", new THREE.Float32BufferAttribute(this.lamp, 1));
-    g.setAttribute("aSpin", new THREE.Float32BufferAttribute(this.spin, 1));
-    return g;
-  }
-}
-const dim = (hex: string, k: number) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`;
-
 /** The cottage and the seed's extras, as one mesh. `flue` is where smoke starts, `hub` where the sails turn. */
 export function homestead(s: number, place: Place) {
   const kit = new Kit(), roll = dice(place.seed + 61), G = place.ground, { extras } = place;
   const flue = cottage(kit, s, place);
   const hub = new THREE.Vector3(0, -1e6, 0), side = Math.sign(G.home.x);
-  const stand = (x: number, z: number, turn: number, unit: number, sink = 0) => kit.place(x * s, land(x * s, z * s, s, G) - sink * s, z * s, turn, unit * s);
+  const stand = (x: number, z: number, turn: number, unit: number, sink = 0) => kit.place(x * s, floor(x * s, z * s, s, G) - sink * s, z * s, turn, unit * s);
   /** Somewhere on the hill that is not the path, the yard or the trunk. */
   const spot = (near: number, far: number, clear = 0.16): [number, number] => {
     for (;;) {
       const a = roll() * Math.PI * 2, r = near + (far - near) * Math.sqrt(roll()), x = Math.cos(a) * r, z = Math.sin(a) * r;
-      if (pathAt(x * s, z * s, s, G) > clear && Math.hypot(x - G.home.x, z - G.home.z) > 0.5) return [x, z];
+      if (dry(x * s, z * s, s, G, 0.05) && pathAt(x * s, z * s, s, G) > clear && Math.hypot(x - G.home.x, z - G.home.z) > 0.5) return [x, z];
     }
   };
+  // Planks wherever the path meets water.
+  for (let k = 0.05; k < 0.97; k += 0.018) {
+    const [x, z] = along(k, G), [X, Z] = along(k + 0.018, G);
+    if (dry(x * s, z * s, s, G, 0.035)) continue;
+    kit.place(x * s, (G.water + 0.05 + 0.03 * Math.sin(k * Math.PI)) * s, z * s, Math.atan2(-(Z - z), X - x), 0.1 * s);
+    kit.box(-0.18, 0, -0.62, 0.4, 0.09, 1.24, ["#b98a58", "#a97a4b", "#c59763"][Math.round(k * 200) % 3]);
+    if (Math.round(k / 0.018) % 5 === 0) for (const side of [-0.62, 0.54]) kit.box(-0.04, -2, side, 0.09, 2.75, 0.09, "#7b5a3c");
+  }
   if (extras.has("windmill")) {
     const x = -side * (2 + 0.5 * roll()), z = -5.4;
     stand(x, z, side * 0.35, 0.44, 0.05);
@@ -197,7 +144,7 @@ export function homestead(s: number, place: Place) {
       kit.box(-0.07, 0, -0.07, 0.14, 0.95, 0.14, "#f3e7d2");
       kit.box(-0.1, 0.93, -0.1, 0.2, 0.07, 0.2, "#fff8ea");
       if (i < 14) {
-        const rise = (land(X * s, Z * s, s, G) - land(x * s, z * s, s, G)) / (0.1 * s);
+        const rise = (floor(X * s, Z * s, s, G) - floor(x * s, z * s, s, G)) / (0.1 * s);
         for (const y of [0.32, 0.66]) {
           kit.quad([0, y, 0.03], [long, y + rise, 0.03], [long, y + rise + 0.12, 0.03], [0, y + 0.12, 0.03], "#ead9bd");
           kit.quad([long, y + rise, -0.03], [0, y, -0.03], [0, y + 0.12, -0.03], [long, y + rise + 0.12, -0.03], "#ead9bd");
@@ -293,6 +240,28 @@ function cottage(kit: Kit, s: number, { ground: G, house }: Place) {
     quad(q[0], q[1], q[2], q[3], pane, 1);
   }
   return kit.world(0.55, 2.38, -0.29);
+}
+
+/** A railway on arches, right across the country behind. */
+export function viaduct(s: number, { ground: G, house }: Place, z: number, y: number) {
+  const kit = new Kit(), stone = "#d3c4a8", shade = "#a8977c", span = 0.95;
+  kit.place(0, 0, z * s, 0, s);
+  kit.box(-18, y - 0.1, -0.17, 36, 0.1, 0.34, stone);
+  for (const f of [-0.17, 0.14]) kit.box(-18, y, f, 36, 0.05, 0.03, dim(house.wall, 0.95));
+  for (let i = -18; i <= 18; i++) {
+    const x = i * span, low = land(x * s, z * s, s, G) / s - 0.2;
+    if (low > y) continue;
+    kit.box(x - 0.09, low, -0.15, 0.18, y - 0.1 - low, 0.3, i % 2 ? stone : dim(stone, 0.96));
+    // The arch, as wedges between its piers.
+    const r = span / 2 - 0.09, mid = x + span / 2, n = 8, spring = y - 0.14 - r;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI, b = ((k + 1) / n) * Math.PI, X = mid - Math.cos(a) * r, Z = mid - Math.cos(b) * r, Y = spring + Math.sin(a) * r, W = spring + Math.sin(b) * r;
+      kit.quad([X, Y, 0.15], [Z, W, 0.15], [Z, y - 0.1, 0.15], [X, y - 0.1, 0.15], stone);
+      kit.quad([Z, W, -0.15], [X, Y, -0.15], [X, y - 0.1, -0.15], [Z, y - 0.1, -0.15], stone);
+      kit.quad([X, Y, -0.15], [Z, W, -0.15], [Z, W, 0.15], [X, Y, 0.15], shade);
+    }
+  }
+  return kit.geometry();
 }
 
 /** Two ropes and a plank. Height runs from 0 at the seat to 1 at the limb; the shader hangs it. */

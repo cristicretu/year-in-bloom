@@ -1,6 +1,6 @@
 # Repo Bloom
 
-Type a GitHub username and watch their year grow on a hill, one tree for each repo, from the snow of January to the snow of December. Or paste a repo and watch it grow from its first commit to HEAD as a single tree.
+Type a GitHub username and watch their year grow, from the snow of January to the snow of December. Every repo becomes a tree, a leafy animal or a balloon, and the work nobody can see becomes a town on a floating island, up a crag, or on the back of something asleep. Everyone gets a landscape and a tune of their own. Or paste a repo and watch it grow from its first commit to HEAD as a single tree.
 
 Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys move one step. Hover a cluster of leaves to see what it is. Night swaps the birds for crickets and lights the lanterns. Shuffle moves everything somewhere new.
 
@@ -8,15 +8,16 @@ Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys mov
     pnpm dev
     pnpm build
 
-## How a year becomes a grove
+## How a year becomes a garden
 
-- Each repo is a tree, and each public commit a cluster of leaves on it. Boughs are months, or weeks when the work took less than three months.
-- The ten or so busiest repos are trees. Commits to the rest are flowers in the grass, in their repo's colour.
-- Most of a working year is often private. GitHub's contribution calendar counts it without saying what it was, so it grows as a green wood around the hill: one tree for every 200 contributions, planted outward in the order they were made and coloured by month. It includes reviews, issues and pull requests, since the calendar does. Beyond 64 trees each one stands for more.
+- Each public commit is a cluster of leaves, and each repo what they grow on. The busiest is always a tree; the rest are dealt trees, animals and balloons. On a tree, boughs are months, or weeks when the work took less than three months. Animals and balloons swell as they gain leaves.
+- The ten or so busiest repos grow this way. Commits to the rest are flowers in the grass, in their repo's colour.
+- Most of a working year is often private. GitHub's contribution calendar counts it without saying what it was, so it grows as a town: lit windows, shut doors, one house for every 200 contributions, or 500, or 1,000, so that it never has more than 14 and never crowds out the work that has a name. Each has a roof in the colour of the month it was built. What carries the town grows with it. It includes reviews, issues and pull requests, since the calendar does. Fewer than 20 contributions are flowers instead. When a year has no public commits at all, the same work also grows as the tree.
 - Time runs evenly, a day at a step, and the seasons follow the calendar. They are northern ones.
-- The twelve busiest days, of at least eight commits, hang a lantern in the repo that took most of the day.
+- The twelve busiest days, of at least eight commits, hang a lantern in the repo that took most of the day, if it is a tree.
+- The small folk in the grass each look after one repo. They wear its colour and turn up on the day of its first commit, up to 26 of them.
 - Colours tell repos apart. They do not stand for languages, and Shuffle deals them again.
-- A year of more than 6,400 contributions is thinned, small trees least. The interface says how many are drawn.
+- A year of more than 6,400 commits is thinned, small trees least. The interface says how many are drawn.
 
 In January the page opens on the year just gone.
 
@@ -37,13 +38,17 @@ Playback runs on the calendar, not on commit numbers. It has at most 300 steps: 
 
 ## What is only scenery
 
-Season, time of day, hills, mountains, the cottage and what stands around it, bark, leaf shape and the way branches bend all come from one number. By default that number is made from the repo's name, so every repo has a place of its own and keeps it. Shuffle picks another and adds it to the link as `place`. None of it says anything about the code.
+The land (a knoll, a lake with islands, terraces, tall peaks, a coast or a vale), the time of day, what carries the town, how the grove is laid out, the whales, carp or train in the distance, the cottage and what stands around it, bark, leaf shape and the way branches bend all come from one number. So does the season, for a single repo. By default that number is made from the name, so everyone has a place of their own and keeps it. Shuffle picks another and adds it to the link as `place`. None of it says anything about the work.
+
+A repo on its own gets the same land and visitors. Its folk each look after a language.
 
 Trees above 5,200 files are thinned per directory. File and language counts always use the full set.
 
 ## Sound
 
-Everything is synthesised in the browser with Web Audio; there are no audio files, and nothing loops. Each step of playback strikes up to three notes, one for each tree or directory that changed most, heard from where it stands. A commit is a small glass note, unnamed work is mostly wood, a flower is a soft tap, a new tree climbs three notes, and the busiest days ring. The melody wanders a step or two at a time in A major pentatonic and comes in phrases with rests between. Under it one quiet chord changes with each twelfth of the story. Birds sing by day, crickets at night, leaves fall in autumn, and snow quiets them all. Hovering plays the leaf under the pointer.
+Everything is synthesised in the browser with Web Audio; there are no audio files. The same number that makes a place also writes its tune (`src/engine/song.ts`): a key, a pace, a run of chords, and phrases that answer each other. It is played by a felt piano, a music box, a thumb piano and soft strings.
+
+The work decides how much of the tune is heard. Busy weeks bring in more notes and quiet ones leave the strings alone. Whatever happens is held until the next eighth and played on the chord of the moment, from where it stands: a new repo climbs four notes on the music box, a new house is a knock on wood, a very busy day rings, and unnamed work keeps time on the thumb piano. When the year ends, so does the tune. Birds sing by day, crickets at night, leaves fall in autumn, and snow quiets them all. Hovering plays a note that fits.
 
 Browsers block sound until the first click or key press, so it starts then. Recorded videos include it unless sound is off.
 
