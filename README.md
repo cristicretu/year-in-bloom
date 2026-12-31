@@ -47,9 +47,9 @@ Trees above 5,200 files are thinned per directory. File and language counts alwa
 
 ## Sound
 
-Everything is synthesised in the browser with Web Audio; there are no audio files. The same number that makes a place also writes its tune (`src/engine/song.ts`): a key, a pace, a run of chords, and phrases that answer each other. It is played by a felt piano, a music box, a thumb piano and soft strings.
+Everything is synthesised in the browser with Web Audio; there are no audio files. The same number that makes a place also writes its tune (`src/engine/song.ts`): a key, a pace, a run of chords, and phrases that answer each other. It is played on a ukulele and a marimba, with someone whistling along, a shaker and a few finger snaps.
 
-The work decides how much of the tune is heard. Busy weeks bring in more notes and quiet ones leave the strings alone. Everything is played on the chord of the moment, from where it stands. A repo pops when it appears and bounces as it does, with a note and a greeting of its own, the busiest lowest. When work comes back to it after a while it pops on the same note again, and pointing at it plays the greeting. For a single repo it is the top folders that have voices. A new house is a knock and a low pop, a very busy day rings, and unnamed work keeps time on the thumb piano. When the year ends, so does the tune. Birds sing by day, crickets at night, leaves fall in autumn, and snow quiets them all. Hovering plays a note that fits.
+The work decides how much of the tune is heard. Busy weeks bring in the whole band and quiet ones leave the ukulele alone. Everything is played on the chord of the moment, from where it stands. A repo pops when it appears and bounces as it does, with a note and a greeting of its own, the busiest lowest. When work comes back to it after a while it pops on the same note again, and pointing at it plays the greeting. For a single repo it is the top folders that have voices. A new house is a knock and a low pop, a very busy day rings, and unnamed work keeps time on the thumb piano. When the year ends, so does the tune. Birds sing by day, crickets at night, leaves fall in autumn, and snow quiets them all. Hovering plays a note that fits.
 
 Browsers block sound until the first click or key press, so it starts then. Recorded videos include it unless sound is off.
 
