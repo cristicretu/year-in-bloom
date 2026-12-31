@@ -140,7 +140,7 @@ export class Scene {
     const high = Math.round((wide * (SPAN.y - SPAN.x)) / (Math.PI * 2));
     this.panorama = [0, 1].map(() => new THREE.WebGLRenderTarget(wide, high, { depthBuffer: false, wrapS: THREE.RepeatWrapping, colorSpace: THREE.NoColorSpace }));
     // The browser compiles these side by side, and out of the way.
-    const kit = new THREE.Group(), quads = new THREE.Group(), geometry = this.quad.geometry;
+    const { kit } = this, quads = new THREE.Group(), geometry = this.quad.geometry;
     kit.add(...MATERIALS.map(([v, f, extra]) => new THREE.Mesh(geometry, raw(v, f, this.u, extra))), new THREE.Mesh(geometry, this.backdrop));
     quads.add(...[this.sky, this.cloud, this.brush, this.glow].map((m) => new THREE.Mesh(geometry, m)));
     this.renderer.setRenderTarget(this.shadow);
@@ -150,6 +150,9 @@ export class Scene {
     this.u.uBank.value = this.panorama[0].texture;
     this.u.uLoose.value = this.panorama[1].texture;
   }
+
+  /** One of each material, kept so its shaders are never thrown away and made again. */
+  private kit = new THREE.Group();
 
   setMode(mode: Mode) {
     this.mode = mode;
@@ -971,6 +974,7 @@ export class Scene {
   dispose() {
     [...this.targets, ...this.panorama, this.shadow].forEach((t) => t.dispose());
     this.mirror?.dispose();
+    this.kit.traverse((m) => m instanceof THREE.Mesh && (m.material as THREE.Material).dispose());
     this.bold.forEach((t) => t.dispose());
     this.stands.forEach((d) => d.tex?.dispose());
     this.renderer.dispose();

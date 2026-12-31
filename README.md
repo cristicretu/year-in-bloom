@@ -83,6 +83,17 @@ Any other repo is read from the GitHub API in at most five requests, plus retrie
 
 GitHub truncates very large trees (Linux stops at `drivers/thermal`). The interface says where.
 
+## Speed
+
+- `src/engine/room.ts` gives each tree room to spread. Its answer decides where everything stands, so changes there must leave it the same to the last digit.
+- Shadows and reflections take turns, one per frame. Posters, videos and jumps in time draw both.
+- A device that takes more than 21 ms a frame gets fewer pixels, in two steps, unless that turns out not to help.
+- `index.html` holds the front page as `App.tsx` draws it, so it can be read and typed in before the code arrives. Change both together.
+
+## Safari
+
+Safari tints its bars with whatever is fixed at each edge, so two strips lie under the picture and take its colours, read back twice a second. The page keeps clear of the notch and the home bar, and can be added to the Home Screen or the Dock.
+
 ## Checks
 
     pnpm typecheck

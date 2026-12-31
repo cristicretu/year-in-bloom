@@ -151,6 +151,7 @@ export async function recordVideo(
   };
   const paint = (t: number, seconds: number) => {
     art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 0.45 + 0.66 * turned(seconds) }, { top: 0.04, bottom: 0.21 });
+    art.fresh = true; // a recording shows every frame, so none may borrow the last one's shadow
     art.render(t + Math.max(0, seconds - length), seconds + 8);
     ctx.shadowBlur = 0;
     ctx.drawImage(shot, 0, 0);

@@ -123,7 +123,7 @@ export class Player {
   get view(): Camera { return { ...this.cam, yaw: this.cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }; }
   setPlaying(on: boolean) {
     if (!this.story) return;
-    if (on && this.time >= this.story.duration) this.time = 0;
+    if (on && this.time >= this.story.duration) this.seek(0);
     this.playing = on;
     this.dirty = true;
     this.on.playing(on);
@@ -131,7 +131,7 @@ export class Player {
   seek(t: number) {
     if (!this.story) return;
     this.time = Math.max(0, Math.min(this.story.duration, t));
-    this.dirty = true;
+    this.dirty = this.art.fresh = true;
   }
   /** Moves to the fully grown state of a neighbouring commit. */
   step(by: number) {
