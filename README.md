@@ -1,12 +1,23 @@
 # Repo Bloom
 
-Paste a public GitHub repo and watch it grow from its first commit to HEAD, as a painted tree on a hill.
+Type a GitHub username and watch their year grow on a hill, one tree for each repo, from the snow of January to the snow of December. Or paste a repo and watch it grow from its first commit to HEAD as a single tree.
 
-Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys move one step. Hover a file to see its path and history. Night swaps the birds for crickets and lights the lanterns. Shuffle moves the tree somewhere new.
+Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys move one step. Hover a cluster of leaves to see what it is. Night swaps the birds for crickets and lights the lanterns. Shuffle moves everything somewhere new.
 
     pnpm install
     pnpm dev
     pnpm build
+
+## How a year becomes a grove
+
+- Each repo is a tree, and each public commit a cluster of leaves on it. Boughs are months, or weeks when the work took less than three months.
+- The ten or so busiest repos are trees. Commits to the rest are flowers in the grass, in their repo's colour.
+- Time runs evenly, a day at a step, and the seasons follow the calendar. They are northern ones.
+- The twelve busiest days, of at least eight commits, hang a lantern in the repo that took most of the day.
+- Colours tell repos apart. They do not stand for languages, and Shuffle deals them again.
+- A year of more than 4,200 commits is thinned evenly. The interface says how many are drawn.
+
+In January the page opens on the year just gone.
 
 ## How a repo becomes a tree
 
@@ -42,6 +53,12 @@ Everything is synthesised in the browser with Web Audio; there are no audio file
 Clone fresh from GitHub first: a working copy may sit on an old branch. The script needs Node 24, since it shares `src/data/calendar.ts` with the app. The bundled presets are diri, split-morph, ripgrep and svelte.
 
 When a preset opens, one request to GitHub adds whatever was committed since. If that fails, or more than 300 files changed, the preset plays as it is and the interface says where it ends. Then it is time to run the script again.
+
+A person's year comes from GitHub's commit search, with the author's own clock deciding the day. It covers public repos only, even with a token, so private names never reach a poster. Search reads default branches only, skips most forks, and misses commits made with an email GitHub can't match to the account. Strangers' copies of a repo turn up in it too, so a commit found in several repos is credited to the person's own, or else to the oldest. Without a token it answers ten times a minute, which reads up to 1,000 commits whole. In a busier year only repos of the person and their public organisations count, sampled at an even rate if there are still too many. The interface says when either happens.
+
+`scripts/extract-year.mjs` reads every commit, slowly, and writes a preset:
+
+    node scripts/extract-year.mjs <login> <year> public/presets/people/<login>.json
 
 Any other repo is read from the GitHub API in at most five requests, plus retries when GitHub returns a server error: commit pages from the start, middle and end, the HEAD tree, and one or two earlier trees. Comparing trees shows which files were added, deleted, moved or edited between two known commits. The exact commit inside that window is estimated from commit subjects, and the interface says so. With a token, up to 400 commit diffs are read instead.
 

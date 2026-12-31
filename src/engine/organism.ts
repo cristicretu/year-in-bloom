@@ -81,7 +81,12 @@ export interface Limb {
   born: number;
 }
 
-export interface Organism {
+/** A history and the clock it plays on. */
+export interface Story { data: Dataset; frameTime: Float64Array; duration: number }
+/** Set when a tree is one of several: they share a clock, and each has a colour of its own. */
+export interface Shared { clock: { frameTime: Float64Array; duration: number }; color: Language; flowers?: boolean }
+
+export interface Organism extends Story {
   data: Dataset;
   limbs: Limb[];
   /** Thin to thick, so forks tuck beneath their parent. */
@@ -106,7 +111,7 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 interface Dir { path: string; dirs: Map<string, Dir>; leaves: Leaf[]; count: number; born: number }
 
-export function grow(data: Dataset): Organism {
+export function grow(data: Dataset, shared?: Shared): Organism {
   const { frames } = data;
   const F = data.files.length;
 
@@ -133,7 +138,7 @@ export function grow(data: Dataset): Organism {
   if (ids.length > DRAW_LIMIT) ids = thin(ids, data.files, DRAW_LIMIT);
 
   const leaves: Leaf[] = ids.map((f) => ({
-    file: f, path: data.files[f], lang: languageOf(data.files[f]), limb: null as unknown as Limb,
+    file: f, path: data.files[f], lang: shared?.color ?? languageOf(data.files[f]), limb: null as unknown as Limb,
     born: born[f], died: died[f], touchFrames: frameLists[f], touchCount: countLists[f],
     slot: 0, side: 1, angle: 0,
     len: 6.5 + 1.75 * Math.log2(1 + churn[f] / 24),
@@ -141,7 +146,7 @@ export function grow(data: Dataset): Organism {
     tipR: tipRadius(countLists[f][countLists[f].length - 1]),
   }));
 
-  const { frameTime, tail } = schedule(data);
+  const { frameTime, tail } = shared ? { frameTime: shared.clock.frameTime, tail: 0 } : schedule(data);
 
   // --- directory tree
   const rootDir: Dir = { path: "", dirs: new Map(), leaves: [], count: 0, born: 0 };
@@ -163,7 +168,7 @@ export function grow(data: Dataset): Organism {
   }
   // Files at the root are flowers, unless they are most of the repo. Then they are the crown, on boughs in order of arrival.
   const loose = rootDir.leaves;
-  if (loose.length > leaves.length / 2) {
+  if (loose.length > leaves.length / 2 && !shared?.flowers) {
     loose.sort((a, b) => a.born - b.born || (a.path < b.path ? -1 : 1));
     const boughs = Math.min(loose.length, Math.ceil(1.3 * Math.sqrt(loose.length)));
     for (let i = 0; i < boughs; i++) {
@@ -352,8 +357,8 @@ export function grow(data: Dataset): Organism {
     });
     limb.deathTime = death;
   };
-  wake(root, 0);
-  const duration = Math.max(frameTime[frames.length - 1] + tail, lastStart + 1.6);
+  wake(root, shared ? frameTime[Math.min(...leaves.map((l) => l.born))] : 0);
+  const duration = shared?.clock.duration ?? Math.max(frameTime[frames.length - 1] + tail, lastStart + 1.6);
 
   const extent = { x0: 0, y0: 0, x1: 0, y1: 0 };
   const boxCount = 160;
@@ -838,14 +843,14 @@ export function girthAt(o: Organism, limb: Limb, t: number) {
 }
 
 /** The calendar date at a moment of playback, running on through quiet stretches. */
-export function dateAt(o: Organism, t: number) {
+export function dateAt(o: Story, t: number) {
   const { frames } = o.data, i = frameAt(o, t), next = frames[i + 1];
   if (!next) return frames[i].t;
   const u = Math.max(0, Math.min(1, (t - o.frameTime[i]) / (o.frameTime[i + 1] - o.frameTime[i])));
   return frames[i].t + (next.t - frames[i].t) * u;
 }
 
-export function frameAt(o: Organism, t: number) {
+export function frameAt(o: Story, t: number) {
   return Math.max(0, upto(o.frameTime, t));
 }
 

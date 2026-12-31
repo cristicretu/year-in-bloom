@@ -46,13 +46,13 @@ export function grass(s: number, count: number, reach: number, { seed, ground: G
   return g;
 }
 
-export interface Bloom { tip: THREE.Vector3; color: string; size: number; seed: number }
+export interface Bloom { tip: THREE.Vector3; color: number; size: number; seed: number }
 /** Daisies, buttercups and clover, in drifts. */
 export function wild(s: number, { seed, season, ground: G }: Place): Bloom[] {
   const roll = dice(seed + 29), out: Bloom[] = [];
   const kinds = season.blooms;
   for (let d = 0; d < 90 * season.flowers; d++) {
-    const a = roll() * Math.PI * 2, r = s * (0.3 + 2.9 * roll() ** 0.8), color = kinds[Math.floor(roll() * kinds.length)];
+    const a = roll() * Math.PI * 2, r = s * (0.3 + 2.9 * roll() ** 0.8), color = Math.floor(roll() * kinds.length);
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r, n = 7 + Math.floor(roll() * 16);
     for (let i = 0; i < n; i++) {
       const b = roll() * Math.PI * 2, q = s * 0.17 * Math.sqrt(roll());
@@ -64,13 +64,14 @@ export function wild(s: number, { seed, season, ground: G }: Place): Bloom[] {
   return out;
 }
 
-export interface Puff { tip: THREE.Vector3; color: string; size: number; seed: number }
+/** Colours are places in the season's lists, so a tree can turn with the year. */
+export interface Puff { tip: THREE.Vector3; color: number; size: number; seed: number }
 /** Hedges and round trees out on the hills. */
 export function copse(s: number, { seed, season, ground: G }: Place): { puffs: Puff[]; stems: { base: THREE.Vector3; tip: THREE.Vector3; girth: number }[] } {
   const HOME = G.home;
   const roll = dice(seed + 47), puffs: Puff[] = [], stems: { base: THREE.Vector3; tip: THREE.Vector3; girth: number }[] = [];
   const greens = season.bushes;
-  const plant = (x: number, z: number, h: number, color: string) => {
+  const plant = (x: number, z: number, h: number, color: number) => {
     const y = land(x, z, s, G), top = new THREE.Vector3(x, y + h, z);
     stems.push({ base: new THREE.Vector3(x, y - 1, z), tip: top, girth: h * 0.07 / 0.3 });
     const n = 9;
@@ -83,11 +84,11 @@ export function copse(s: number, { seed, season, ground: G }: Place): { puffs: P
     const a = (i / 46) * Math.PI * 2 + roll() * 0.2, r = s * (3.2 + 9 * roll());
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (Math.hypot(x / s - HOME.x, z / s - HOME.z) < 1.1 || pathAt(x, z, s, G) < 0.3) continue;
-    plant(x, z, s * (0.3 + 0.35 * roll()), greens[Math.floor(roll() * greens.length)]);
+    plant(x, z, s * (0.3 + 0.35 * roll()), Math.floor(roll() * greens.length));
   }
   // Two that shelter the cottage.
-  plant((HOME.x + 0.5) * s, (HOME.z - 0.42) * s, s * 0.6, greens[1]);
-  plant((HOME.x - 0.3) * s, (HOME.z - 0.55) * s, s * 0.44, greens[2]);
+  plant((HOME.x + 0.5) * s, (HOME.z - 0.42) * s, s * 0.6, 1);
+  plant((HOME.x - 0.3) * s, (HOME.z - 0.55) * s, s * 0.44, 2);
   return { puffs, stems };
 }
 

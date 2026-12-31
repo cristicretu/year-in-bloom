@@ -1,7 +1,12 @@
+import { repoGarden, yearGarden, type Garden } from "../engine/garden";
 import type { Dataset } from "../engine/types";
 import { byCalendar, untilToday } from "./calendar";
+import type { YearData } from "./commits";
 import { catchUp, loadFromGitHub, LoadError, parseRepo } from "./github";
+import { loadYear, topUp } from "./year";
 
+export const people = ["cristicretu", "BurntSushi"];
+const PEOPLE_YEAR = 2026;
 export const presets = [
   { repo: "cristicretu/diri", label: "diri" },
   { repo: "cristicretu/split-morph", label: "split-morph" },
@@ -9,25 +14,43 @@ export const presets = [
   { repo: "sveltejs/svelte", label: "svelte" },
 ];
 
-const cache = new Map<string, Dataset>();
+/** What was asked for, once read. A year's trees also depend on the seed, so they are grown on demand. */
+export type Loaded = { repo: string; garden: Garden; year?: undefined } | { year: YearData; repo?: undefined };
+export const plant = (l: Loaded, seed: number): Garden => (l.year ? yearGarden(l.year, seed) : l.garden);
 
-export async function load(input: string, token: string, say: (s: string) => void, signal: AbortSignal): Promise<Dataset> {
-  const repo = parseRepo(input);
-  if (!repo) throw new LoadError("Enter a repo as owner/name, or paste its GitHub link.");
-  const id = repo.toLowerCase();
-  const preset = presets.find((p) => p.repo.toLowerCase() === id);
-  const key = preset || !token ? id : `${id} full`;
+/** In January the year just gone is the one worth looking at. */
+export const thisYear = () => new Date(Date.now() - 31 * 864e5).getFullYear();
+
+const parsePerson = (input: string) => /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?@?([a-z\d](?:[a-z\d-]{0,38}))\/?$/i.exec(input.trim())?.[1] ?? null;
+
+const cache = new Map<string, Loaded>();
+
+async function preset<T>(path: string, name: string, signal: AbortSignal): Promise<T> {
+  const res = await fetch(`${import.meta.env.BASE_URL}presets/${path}.json`, { signal });
+  if (!res.ok) throw new LoadError(`Couldn't open ${name}. Reload the page and try again.`);
+  return (await res.json()) as T;
+}
+
+export async function load(input: string, year: number, token: string, say: (s: string) => void, signal: AbortSignal): Promise<Loaded> {
+  const person = parsePerson(input), repo = person ? null : parseRepo(input);
+  if (!person && !repo) throw new LoadError("Enter a GitHub username, or a repo as owner/name.");
+  const id = (person ? `${person} ${year}` : repo!).toLowerCase();
+  const known = person ? year === PEOPLE_YEAR && people.find((p) => p.toLowerCase() === person.toLowerCase()) : presets.find((p) => p.repo.toLowerCase() === id);
+  const key = known || !token ? id : `${id} full`;
   const hit = cache.get(key);
   if (hit) return hit;
-  let data: Dataset;
-  if (preset) {
-    const res = await fetch(`${import.meta.env.BASE_URL}presets/${preset.label}.json`, { signal });
-    if (!res.ok) throw new LoadError(`Couldn't open ${preset.repo}. Reload the page and try again.`);
-    data = await catchUp(await res.json(), token, signal);
-  } else data = await loadFromGitHub(repo, token, say, signal);
-  data = byCalendar(data);
-  // Standing until today would be a claim that nothing happened since.
-  if (!data.stale) data = untilToday(data);
-  cache.set(key, data);
-  return data;
+  let out: Loaded;
+  if (person) {
+    out = { year: typeof known === "string" ? await topUp(await preset<YearData>(`people/${known}`, known, signal), token, signal) : await loadYear(person, year, token, say, signal) };
+  } else {
+    let data: Dataset;
+    if (known && typeof known !== "string") data = await catchUp(await preset<Dataset>(known.label, known.repo, signal), token, signal);
+    else data = await loadFromGitHub(repo!, token, say, signal);
+    data = byCalendar(data);
+    // Standing until today would be a claim that nothing happened since.
+    if (!data.stale) data = untilToday(data);
+    out = { repo: data.repo, garden: repoGarden(data) };
+  }
+  cache.set(key, out);
+  return out;
 }

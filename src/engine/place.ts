@@ -128,3 +128,34 @@ export function placeOf(seed: number): Place {
     },
   };
 }
+
+const mixHex = (a: string, b: string, k: number) => {
+  const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+  const part = (s: number) => Math.round(((p >> s) & 255) + (((q >> s) & 255) - ((p >> s) & 255)) * k);
+  return `#${((1 << 24) | (part(16) << 16) | (part(8) << 8) | part(0)).toString(16).slice(1)}`;
+};
+/** Day of the year on which each season is fully here, and the day it begins to turn. */
+const TURNS: [season: string, from: number, until: number][] = [["winter", -30, 45], ["spring", 85, 135], ["summer", 165, 235], ["autumn", 270, 312], ["winter", 341, 420]];
+
+/** The season on a day of the year, blended while one turns into the next. `drift` is how thick its petals, leaves or snow fly. */
+export function seasonOn(day: number): Season & { share: number } {
+  const i = Math.max(0, TURNS.findIndex(([, , until], n) => day <= until || day < TURNS[n + 1]?.[1]));
+  const [name, , until] = TURNS[i], next = TURNS[i + 1] ?? TURNS[i], u = Math.max(0, Math.min(1, (day - until) / Math.max(1, next[1] - until))), k = u * u * (3 - 2 * u);
+  const a = SEASONS[name], b = SEASONS[next[0]], main = k < 0.5 ? a : b, mix = (p: number, q: number) => p + (q - p) * k;
+  const each = (p: string[], q: string[]) => Array.from({ length: 5 }, (_, n) => mixHex(p[n % p.length], q[n % q.length], k));
+  return {
+    grass: each(a.grass, b.grass).slice(0, 4) as Season["grass"], bushes: each(a.bushes, b.bushes), blooms: each(a.blooms, b.blooms), flowers: mix(a.flowers, b.flowers),
+    path: mixHex(a.path, b.path, k), near: mixHex(a.near, b.near, k), far: mixHex(a.far, b.far, k), mote: main.mote, drift: main.drift, snow: mix(a.snow, b.snow), tall: mix(a.tall, b.tall),
+    share: THICK[main.drift] * Math.min(1, Math.abs(k - 0.5) * 3),
+  };
+}
+const THICK = { pollen: 0.18, petals: 0.39, leaves: 0.24, snow: 1 };
+
+/** A place that will see all four seasons, so nothing in it belongs to only one. */
+export function yearPlaceOf(seed: number): Place {
+  const place = placeOf(seed), roll = dice(seed + 5);
+  const pool: Extra[] = ["windmill", "fence", "stones", "sheep", "lamps"];
+  const extras = new Set<Extra>(["swing", "lamps"]);
+  while (extras.size < 5) extras.add(pool[Math.floor(roll() * pool.length)]);
+  return { ...place, season: { ...SEASONS.spring, drift: "snow" }, extras };
+}

@@ -1,4 +1,5 @@
-import { frameAt, type Organism } from "../engine/organism";
+import type { Garden } from "../engine/garden";
+import { frameAt, type Story } from "../engine/organism";
 import { homeCamera, Scene, type Camera, type Target } from "../engine/scene";
 import type { Place } from "../engine/place";
 import type { Mode } from "../engine/theme";
@@ -14,7 +15,7 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Owns the clock and the camera. React only hears about changes. */
 export class Player {
-  organism: Organism | null = null;
+  story: Story | null = null;
   time = 0;
   playing = false;
   speed = 1;
@@ -73,16 +74,18 @@ export class Player {
   }
 
   /** The same tree data, grown somewhere else, at the same moment. */
-  replant(place: Place) {
-    if (!this.organism) return;
+  replant(garden: Garden, place: Place) {
+    if (!this.story) return;
     this.setFocus(null);
-    this.art.show(this.organism, place);
+    this.art.show(garden, place);
+    this.story = garden.story;
     this.dirty = true;
   }
-  show(o: Organism, place: Place, autoplay: boolean) {
+  show(garden: Garden, place: Place, autoplay: boolean) {
+    const o = garden.story;
     this.setFocus(null);
-    this.art.show(o, place);
-    this.organism = o;
+    this.art.show(garden, place);
+    this.story = o;
     this.cam = homeCamera();
     this.goal = homeCamera();
     this.turned = 0;
@@ -95,20 +98,20 @@ export class Player {
   setMode(m: Mode) { this.art.setMode(m); this.dirty = true; }
   get view(): Camera { return { ...this.cam, yaw: this.cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }; }
   setPlaying(on: boolean) {
-    if (!this.organism) return;
-    if (on && this.time >= this.organism.duration) this.time = 0;
+    if (!this.story) return;
+    if (on && this.time >= this.story.duration) this.time = 0;
     this.playing = on;
     this.dirty = true;
     this.on.playing(on);
   }
   seek(t: number) {
-    if (!this.organism) return;
-    this.time = Math.max(0, Math.min(this.organism.duration, t));
+    if (!this.story) return;
+    this.time = Math.max(0, Math.min(this.story.duration, t));
     this.dirty = true;
   }
   /** Moves to the fully grown state of a neighbouring commit. */
   step(by: number) {
-    const o = this.organism;
+    const o = this.story;
     if (!o) return;
     this.setPlaying(false);
     const i = Math.max(0, Math.min(o.frameTime.length - 1, frameAt(o, this.time) + by));
@@ -129,7 +132,7 @@ export class Player {
     const dt = Math.min(0.1, (now - this.last) / 1000 || 0);
     this.last = now;
     if (this.resting) return;
-    const o = this.organism;
+    const o = this.story;
     if (!o) return;
     if (this.playing) {
       this.time += dt * this.speed;

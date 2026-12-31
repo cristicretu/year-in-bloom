@@ -23,6 +23,8 @@ precision highp float; precision highp sampler2D;
 uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall;
 uniform vec3 uGrass[4]; uniform vec3 uPath;
 uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
+/** Where this tree stands. */
+uniform vec3 uRoot;
 uniform mat4 viewMatrix, projectionMatrix, uShadowMat;
 uniform sampler2D uShadow;
 ${NOISE}
@@ -88,7 +90,7 @@ void main() {
   float ribs = 1.0 - deep + deep * abs(cos(turn * 0.5)) * 2.0;
   vec3 mid = aCenter + vec3(0.0, uLift, 0.0);
   if (bole > 0.5) { mid = vec3(aCenter.x, aCenter.y * (uLift + 2.0) / uBole - 1.0, aCenter.z); ribs *= 1.0 + 0.28 * exp(-aCenter.y / uBole * 7.0) * cos(aRing * 5.0); }
-  vec3 w = mid + aSide * r * ribs;
+  vec3 w = uRoot + mid + aSide * r * ribs;
   float slope = -deep * 5.0 * sin(turn * 0.5) * sign(cos(turn * 0.5));
   vN = normalize(aSide * ribs - aTan * slope); vTurn = turn; vW = w; vDead = a.z; vR = r; vS = s;
   float d = aData.w;
@@ -145,7 +147,7 @@ void main() {
   float r = mix(0.34, 0.16, position.y) * iKind.y * step(0.001, g) * (1.0 - 0.6 * vDead);
   if (iLife.x < -10.0) r *= aside(iTip); // a hillside tree, not a file
   vN = a * position.x + b * position.z;
-  vW = p + vN * r + vec3(0.0, uLift * iKind.x, 0.0); vFocus = iFocus; vGreen = 1.0 - iKind.x;
+  vW = uRoot + p + vN * r + vec3(0.0, uLift * iKind.x, 0.0); vFocus = iFocus; vGreen = 1.0 - iKind.x;
   vGlow = wave(iLife.z, iLife.w - (1.0 - position.y) * distance(iBase, iTip));
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
@@ -175,7 +177,7 @@ void main() {
   float R = near * iKind.y * (1.0 + 0.1 * log2(1.0 + iTouch)) * (1.0 + 0.14 * kick) * (1.0 - 0.42 * uDim * (1.0 - iFocus) * iKind.x);
   float turn = iKind.z * 6.2832, cs = cos(turn), sn = sin(turn);
   vec3 off = vec3(aOff.x * cs - aOff.z * sn, aOff.y * 0.86, aOff.x * sn + aOff.z * cs);
-  vec3 mid = iTip + vec3(0.0, uLift * iKind.x, 0.0);
+  vec3 mid = uRoot + iTip + vec3(0.0, uLift * iKind.x, 0.0);
   vec3 p = mid + off * R * g;
   float blow = gust(p.xz + p.y * 0.4) - 0.35;
   p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uClock * 2.3 + aRnd.y * 40.0), cos(uClock * 1.9 + aRnd.x * 40.0), 0.0) * R * 0.035;
@@ -235,7 +237,7 @@ void main() {
   float hit = uTime - iLife.z - iLife.w / uSpeed;
   vGlow = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.0);
   float grown = step(iNeed, iTouch) * (1.0 - clamp((uTime - iLife.y) / 1.0, 0.0, 1.0));
-  vec3 hang = iTip + vec3(0.0, uLift - 9.0, 0.0);
+  vec3 hang = uRoot + iTip + vec3(0.0, uLift - 9.0, 0.0);
   float swing = (gust(hang.xz) - 0.4) * 0.5 + 0.06 * sin(uClock * 1.7 + iTip.x);
   vec3 p = position * 2.1 * (uScale / 110.0 * 0.5 + 0.6) * grown;
   float drop = p.y - 4.4;
@@ -366,7 +368,7 @@ void main() { float a = vA * smoothstep(1.0, 0.35, length(vP)); o = vec4(mix(vec
 /** Pollen, petals, leaves or snow by day; fireflies after dark, unless it snows. */
 export const MOTE_VERT = /* glsl */ `
 ${COMMON}
-uniform float uDrift; in vec2 position; in vec4 iRnd; out vec2 vP; out float vA, vFly;
+uniform float uDrift, uShare; in vec2 position; in vec4 iRnd; out vec2 vP; out float vA, vFly;
 void main() {
   vFly = uNight * (1.0 - uSnow);
   float falls = step(0.5, uDrift) * (1.0 - vFly);
@@ -379,7 +381,7 @@ void main() {
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   float turn = (uClock * (0.6 + iRnd.w) + iRnd.x * 6.0) * step(0.5, uDrift);
   vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (position * vec2(1.0, mix(1.0, 0.35 + 0.35 * abs(sin(turn * 1.3)), step(1.5, uDrift) * falls)));
-  float size = mix(uDrift < 0.5 ? 0.0055 : uDrift < 1.5 ? 0.009 : 0.0165, 0.017, vFly) * (0.7 + 0.6 * iRnd.y);
+  float size = mix(uDrift < 0.5 ? 0.0055 : uDrift < 1.5 ? 0.009 : 0.0165, 0.017, vFly) * (0.7 + 0.6 * iRnd.y) * step(fract(iRnd.w * 13.7), mix(uShare, 0.2, vFly * step(uShare, 0.999)));
   p += (right * q.x + up * q.y) * uScale * size * smoothstep(0.9, 2.6, distance(p, uEye) / uScale);
   vP = position; vA = mix(uDrift < 0.5 ? 0.55 : smoothstep(0.0, 0.08, k) * 0.95, pow(0.5 + 0.5 * sin(uClock * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), vFly);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -399,7 +401,7 @@ ${COMMON}
 uniform float uFoot;
 in vec3 aCenter, aSide; in vec3 aData; out vec3 vN, vW; out float vGlow, vDead, vTurn, vFocus, vR, vS;
 void main() {
-  vec2 p = aCenter.xz * uFoot;
+  vec2 p = uRoot.xz + aCenter.xz * uFoot;
   vR = aData.x * uFoot; vTurn = aData.y * 3.0; vS = aData.z * uFoot; vN = aSide; vGlow = 0.0; vDead = 0.0; vFocus = 0.0;
   vW = vec3(p.x, land(p) + aCenter.y * uFoot, p.y) + aSide * vR;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
@@ -410,7 +412,7 @@ export const SWING_VERT = /* glsl */ `
 ${COMMON}
 uniform vec4 uSwing; in vec3 position, normal, color; in float aLamp; out vec3 vW, vN, vC; out float vLamp;
 void main() {
-  vec3 top = vec3(uSwing.x, uSwing.y + uLift, uSwing.z);
+  vec3 top = uRoot + vec3(uSwing.x, uSwing.y + uLift, uSwing.z);
   float seat = land(top.xz) + uScale * 0.1, drop = top.y - seat;
   float on = smoothstep(0.0, 0.8, uTime - uSwing.w) * step(uScale * 0.25, drop), a = 0.11 * sin(uClock * 1.15) + 0.05 * (gust(top.xz) - 0.4), k = 1.0 - position.y;
   vW = vec3(top.x, mix(seat, top.y, position.y), top.z) + vec3(position.x, 0.0, position.z) * uScale * 0.05 * on;
@@ -427,7 +429,7 @@ void main() {
   float flock = floor(iRnd.w * 2.0), k = fract(uClock * 0.011 + flock * 0.5);
   float flap = sin(uClock * (7.0 + iRnd.z * 2.0) + iRnd.x * 6.0) * (0.55 + 0.45 * sin(uClock * 0.6 + iRnd.y * 9.0));
   vec3 p = vec3(mix(-11.0, 11.0, k) + iRnd.x * 1.5, 3.1 + flock * 0.9 + iRnd.y * 0.7 + 0.25 * sin(k * 9.0 + iRnd.z), -9.0 + iRnd.z * 1.2) * uScale;
-  p += vec3(position.x, abs(position.z) * flap * 0.8, position.z) * uScale * 0.12 * (1.0 - uNight);
+  p += vec3(position.x, abs(position.z) * flap * 0.8, position.z) * uScale * 0.12 * (1.0 - uNight) * (1.0 - smoothstep(0.4, 0.8, uSnow));
   vCol = air(vec3(0.12, 0.15, 0.2), distance(uEye, p) * 0.6);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;

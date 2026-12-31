@@ -1,3 +1,5 @@
+import type { YearCommit } from "../data/commits";
+
 /** 0 edited, 1 created, 2 deleted, 3 renamed */
 export type ChangeKind = 0 | 1 | 2 | 3;
 export type Change = [file: number, kind: ChangeKind, added: number, deleted: number, commits?: number];
@@ -17,6 +19,8 @@ export interface Frame {
 }
 
 export interface Dataset {
+  /** A person's year only: the commit behind each entry of `files`. */
+  entries?: YearCommit[];
   repo: string;
   source: "git" | "github";
   commits: number;

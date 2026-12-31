@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { load, presets } from "../data/load";
+import { load, people, plant, presets, thisYear, type Loaded } from "../data/load";
 import { LoadError } from "../data/github";
-import { placeOf, seedOf, type Place } from "../engine/place";
-import { dateAt, grow, touchesAt, upto, type Organism } from "../engine/organism";
+import { gardenSeed, type Garden } from "../engine/garden";
+import { placeOf, yearPlaceOf, type Place } from "../engine/place";
+import { dateAt, touchesAt, upto, type Story } from "../engine/organism";
 import { Sound } from "../engine/sound";
 import { themes, type Mode } from "../engine/theme";
-import { formatCount, formatDate, languageCounter, plural, topShares, type Share } from "../engine/summary";
+import { formatCount, formatDate, plural, topShares, type Share } from "../engine/summary";
 import { posterBlob, recordVideo, save, videoFormat } from "../export/export";
 import { voicesOf } from "../engine/voice";
 import { Player, type Hover } from "./player";
@@ -23,10 +24,13 @@ export function App() {
   const date = useRef<HTMLSpanElement>(null);
   const fileCount = useRef<HTMLSpanElement>(null);
   const frameRef = useRef(-1);
-  const organismRef = useRef<Organism | null>(null);
+  const gardenRef = useRef<Garden | null>(null);
+  const loaded = useRef<Loaded | null>(null);
   const place = useRef<Place>(placeOf(1));
 
-  const [organism, setOrganism] = useState<Organism | null>(null);
+  const [garden, setGarden] = useState<Garden | null>(null);
+  const story = garden?.story ?? null;
+  const year = garden?.year ?? null;
   const [text, setText] = useState("");
   const [mode, setMode] = useState<Mode>("light");
   const [playing, setPlaying] = useState(false);
@@ -44,9 +48,6 @@ export function App() {
   const loading = useRef<AbortController | null>(null);
   const taping = useRef<AbortController | null>(null);
 
-  const count = useMemo(() => organism && languageCounter(organism.data), [organism]);
-  const countRef = useRef(count);
-  countRef.current = count;
   // Browsers only allow sound after a click or key, so it begins with the first one.
   const [loud, setLoud] = useState(() => localStorage.getItem(QUIET_KEY) !== "1");
   const [heard, setHeard] = useState(false);
@@ -83,8 +84,9 @@ export function App() {
   const lastSubject = useRef({ at: 0, frame: -1 });
   const lastShares = useRef(0);
   const tick = useCallback((time: number, frame: number) => {
-    const o = organismRef.current;
-    if (!o) return;
+    const g = gardenRef.current;
+    if (!g) return;
+    const o = g.story, about = o.data.startsLate || (g.year && g.year.commits.length < g.year.total);
     const f = o.data.frames[frame];
     if (range.current) {
       range.current.value = String(time);
@@ -95,9 +97,9 @@ export function App() {
     if (frame !== frameRef.current) {
       if (playingRef.current) for (const v of voicesOf(o, frame)) sound.current?.commit(...v);
       frameRef.current = frame;
-      const total = (o.data.startsLate ? "~" : "") + formatCount(o.data.commits);
-      counter.current!.textContent = `${f.gap || o.data.startsLate ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}`;
-      fileCount.current!.textContent = plural(f.k, "file");
+      const total = (about && !g.year ? "~" : "") + formatCount(o.data.commits);
+      counter.current!.textContent = `${f.gap || about ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}`;
+      fileCount.current!.textContent = g.year && about ? `${f.k}+ repos` : plural(f.k, g.year ? "repo" : "file");
       range.current?.setAttribute("aria-valuetext", `Commit ${f.n} of ${o.data.commits}, ${formatDate(f.t)}`);
     }
     const now = performance.now();
@@ -109,7 +111,7 @@ export function App() {
     }
     if (!rush || now - lastShares.current > 250) {
       lastShares.current = now;
-      if (countRef.current) setShares(countRef.current(frame));
+      setShares(g.count(frame));
     }
   }, []);
 
@@ -127,39 +129,45 @@ export function App() {
   }, [mode]);
   useEffect(() => { if (player.current) player.current.speed = speed; }, [speed]);
   // A still page reports its position only once, which can come before the slider knows its new length.
-  useEffect(() => { player.current?.refresh(); }, [organism]);
+  useEffect(() => { player.current?.refresh(); }, [garden]);
 
-  const open = useCallback(async (input: string, key: string) => {
+  const open = useCallback(async (input: string, when: number, key: string) => {
     loading.current?.abort();
     const control = new AbortController();
     loading.current = control;
     setError("");
     setStep("Opening");
     try {
-      const data = await load(input, key, (s) => !control.signal.aborted && setStep(s), control.signal);
+      const got = await load(input, when, key, (s) => !control.signal.aborted && setStep(s), control.signal);
       if (control.signal.aborted) return;
-      const o = grow(data);
-      organismRef.current = o;
+      loaded.current = got;
+      const name = got.year ? got.year.login : got.repo;
+      const url = new URL(location.href), as = got.year ? "user" : "repo";
+      // Every garden has a place of its own. A shuffled one stays in the link.
+      const same = url.searchParams.get(as)?.toLowerCase() === name.toLowerCase() && (!got.year || Number(url.searchParams.get("year") ?? got.year.year) === got.year.year);
+      const chosen = same ? url.searchParams.get("place") : null;
+      const seed = chosen ? Number(chosen) >>> 0 : gardenSeed(got.year ? { year: got.year, story: null as never } : got.garden);
+      const g = plant(got, seed);
+      gardenRef.current = g;
       frameRef.current = -1;
       lastSubject.current = { at: 0, frame: -1 };
       lastShares.current = 0;
-      setOrganism(o);
-      setText(data.repo);
+      setGarden(g);
+      setText(name);
       setHover(null);
-      const url = new URL(location.href);
-      // Every repo has a place of its own. A shuffled one stays in the link.
-      const same = url.searchParams.get("repo")?.toLowerCase() === data.repo.toLowerCase();
-      const seed = same ? url.searchParams.get("place") : null;
-      if (!seed) url.searchParams.delete("place");
-      place.current = placeOf(seed ? Number(seed) >>> 0 : seedOf(data.repo));
-      player.current!.show(o, place.current, !still());
-      url.searchParams.set("repo", data.repo);
+      place.current = (got.year ? yearPlaceOf : placeOf)(seed);
+      player.current!.show(g, place.current, !still());
+      for (const k of ["user", "year", "repo"]) url.searchParams.delete(k);
+      url.searchParams.set(as, name);
+      if (got.year) url.searchParams.set("year", String(got.year.year));
+      if (chosen) { url.searchParams.delete("place"); url.searchParams.set("place", chosen); }
+      else url.searchParams.delete("place");
       history.replaceState(null, "", url.toString().replace("%2F", "/"));
-      document.title = `${data.repo} in bloom`;
+      document.title = got.year ? `${name} in ${got.year.year}` : `${name} in bloom`;
     } catch (e) {
       if (control.signal.aborted) return;
       setText(input);
-      setError(e instanceof LoadError ? e.message : "This repo couldn't be drawn. Try another one.");
+      setError(e instanceof LoadError ? e.message : "This couldn't be drawn. Try another name.");
       if (!(e instanceof LoadError)) console.error(e);
     } finally {
       if (loading.current === control) setStep("");
@@ -167,7 +175,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void open(new URLSearchParams(location.search).get("repo") || presets[0].repo, sessionStorage.getItem(TOKEN_KEY) ?? "");
+    const q = new URLSearchParams(location.search);
+    void open(q.get("repo") || q.get("user") || people[0], Number(q.get("year")) || thisYear(), sessionStorage.getItem(TOKEN_KEY) ?? "");
   }, [open]);
 
   useEffect(() => {
@@ -191,7 +200,7 @@ export function App() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur();
-    void open(text, token);
+    void open(text, year?.year ?? thisYear(), token);
   };
   const changeToken = (value: string) => {
     const v = value.trim();
@@ -200,11 +209,15 @@ export function App() {
     else sessionStorage.removeItem(TOKEN_KEY);
   };
 
-  const fileName = (ext: string) => `${organism!.data.repo.replace("/", "-")}-bloom.${ext}`;
+  const fileName = (ext: string) => `${year ? `${year.login}-${year.year}` : `${story!.data.repo.replace("/", "-")}-bloom`}.${ext}`;
   const shuffle = () => {
     const seed = Math.floor(Math.random() * 1e6) + 1;
-    place.current = placeOf(seed);
-    player.current!.replant(place.current);
+    const g = plant(loaded.current!, seed);
+    place.current = (g.year ? yearPlaceOf : placeOf)(seed);
+    gardenRef.current = g;
+    lastShares.current = 0;
+    setGarden(g);
+    player.current!.replant(g, place.current);
     const url = new URL(location.href);
     url.searchParams.set("place", String(seed));
     history.replaceState(null, "", url.toString().replace("%2F", "/"));
@@ -213,7 +226,7 @@ export function App() {
     setSaving(true);
     setError("");
     try {
-      save(await posterBlob(organism!, place.current, mode, player.current!.view), fileName("png"));
+      save(await posterBlob(garden!, place.current, mode, player.current!.view), fileName("png"));
     } catch {
       setError("The poster couldn't be saved. Try again.");
     } finally {
@@ -228,7 +241,7 @@ export function App() {
     setRecording(0);
     player.current!.resting = true;
     try {
-      const { blob, ext } = await recordVideo(organism!, place.current, mode, player.current!.view, loud, setRecording, control.signal);
+      const { blob, ext } = await recordVideo(garden!, place.current, mode, player.current!.view, loud, setRecording, control.signal);
       save(blob, fileName(ext));
     } catch {
       if (!control.signal.aborted) setError("The video couldn't be recorded. Try again, or save the poster.");
@@ -239,26 +252,36 @@ export function App() {
   };
 
   const { top, rest } = topShares(shares, 5);
-  const behind = organism?.data.stale && formatDate(organism.data.frames[organism.data.frames.length - 1].t) !== formatDate(Date.now() / 1000);
-  const estimated = organism && Object.keys(organism.data.windows ?? {}).length > 0;
-  const drawn = organism && organism.sampledFrom > organism.leaves.length;
+  const behind = (story?.data.stale || year?.stale) && formatDate(story!.data.frames[story!.data.frames.length - 1].t) !== formatDate(Date.now() / 1000);
+  const estimated = story && Object.keys(story.data.windows ?? {}).length > 0;
+  const [tree] = garden?.trees ?? [], drawn = tree && !year && tree.sampledFrom > tree.leaves.length;
+  const shown = year ? [...garden!.trees, ...(garden!.bed ? [garden!.bed] : [])].reduce((n, o) => n + o.leaves.length, 0) : 0;
+  const sampled = year && year.commits.length < year.total;
 
   return (
     <main data-away={away || undefined}>
       <canvas ref={canvas} className="stage" role="img"
-        aria-label={organism ? `${organism.data.repo} grown as a tree on a hill` : "Loading"} />
+        aria-label={year ? `${year.login}'s ${year.year}, a tree for each repo` : story ? `${story.data.repo} grown as a tree on a hill` : "Loading"} />
 
       <header>
         <div className="source">
           <form onSubmit={submit}>
             <input className="repo" value={text} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.target.select()}
-              aria-label="GitHub repo" placeholder="owner/repo or GitHub link" spellCheck={false} autoCapitalize="off"
+              aria-label="GitHub user or repo" placeholder="GitHub username or owner/repo" spellCheck={false} autoCapitalize="off"
               autoCorrect="off" autoComplete="off" enterKeyHint="go" />
+            {year && (
+              <select value={year.year} disabled={!!step} aria-label="Year" onChange={(e) => void open(year.login, Number(e.target.value), token)}>
+                {Array.from({ length: 10 }, (_, i) => new Date().getFullYear() - i).map((y) => <option key={y}>{y}</option>)}
+              </select>
+            )}
             <button type="submit" disabled={!!step}>Grow</button>
           </form>
           <nav aria-label="Examples">
-            {presets.map((p) => (
-              <button key={p.repo} aria-current={organism?.data.repo === p.repo || undefined} onClick={() => void open(p.repo, token)}>
+            {people.map((p) => (
+              <button key={p} aria-current={year?.login === p || undefined} onClick={() => void open(p, 2026, token)}>{p}</button>
+            ))}
+            {presets.filter((p) => p.label === "diri" || p.label === "svelte").map((p) => (
+              <button key={p.repo} aria-current={story?.data.repo === p.repo || undefined} onClick={() => void open(p.repo, thisYear(), token)}>
                 {p.label}
               </button>
             ))}
@@ -270,7 +293,7 @@ export function App() {
             <label className="token">
               <input type="password" value={token} onChange={(e) => changeToken(e.target.value)} placeholder="GitHub token"
                 aria-label="GitHub token" autoComplete="off" />
-              <span>Reads up to 400 commit diffs and raises GitHub's hourly limit. Forgotten when you close this tab.</span>
+              <span>Raises GitHub's limits, so more commits can be read. Only public ones are shown. Forgotten when you close this tab.</span>
             </label>
           )}
           <p className={error ? "status error" : "status"} role="status">{error || step}</p>
@@ -278,9 +301,9 @@ export function App() {
         <div className="actions">
           {recording === null ? (
             <>
-              <button onClick={() => void poster()} disabled={!organism || saving}>Save poster</button>
-              {videoFormat() && <button onClick={() => void video()} disabled={!organism}>Record video</button>}
-              <button onClick={shuffle} disabled={!organism}>Shuffle</button>
+              <button onClick={() => void poster()} disabled={!story || saving}>Save poster</button>
+              {videoFormat() && <button onClick={() => void video()} disabled={!story}>Record video</button>}
+              <button onClick={shuffle} disabled={!story}>Shuffle</button>
               <button onClick={toggleSound} aria-pressed={loud && heard}>{loud && heard ? "Sound off" : "Sound on"}</button>
               <button onClick={() => setMode(mode === "light" ? "dark" : "light")}>{mode === "light" ? "Night" : "Day"}</button>
             </>
@@ -293,7 +316,7 @@ export function App() {
         </div>
       </header>
 
-      <footer data-ready={!!organism}>
+      <footer data-ready={!!story}>
         <div className="caption">
           <div className="now">
             <p className="date"><span ref={date} /></p>
@@ -305,7 +328,7 @@ export function App() {
             <ul>
               {top.map((s) => (
                 <li key={s.lang.name}>
-                  <i style={{ background: s.lang.tint }} />{s.lang.name}<b>{formatCount(s.count)}</b>
+                  <i style={{ background: s.lang.tint }} /><span>{s.lang.name}</span><b>{formatCount(s.count)}</b>
                 </li>
               ))}
               {rest > 0 && <li><i style={{ background: themes[mode].soft }} />Other<b>{formatCount(rest)}</b></li>}
@@ -319,8 +342,8 @@ export function App() {
             </svg>
           </button>
           <div className="scrub">
-            {organism && <Churn organism={organism} mode={mode} />}
-            <input ref={range} type="range" min={0} max={organism?.duration ?? 1} step="any" defaultValue={0} aria-label="Timeline"
+            {story && <Churn story={story} mode={mode} />}
+            <input ref={range} type="range" min={0} max={story?.duration ?? 1} step="any" defaultValue={0} aria-label="Timeline"
               onInput={(e) => { player.current!.setPlaying(false); player.current!.seek(Number(e.currentTarget.value)); }} />
           </div>
           <div className="speeds" role="group" aria-label="Speed">
@@ -328,35 +351,38 @@ export function App() {
           </div>
           <button className="reset" disabled={!away} onClick={() => player.current!.home()}>Reset view</button>
         </div>
-        {(estimated || drawn || organism?.data.cutAt || organism?.data.startsLate || behind) && (
+        {(estimated || drawn || sampled || year?.close || (year && shown < year.total) || story?.data.cutAt || story?.data.startsLate || behind) && (
           <p className="note">
             {[
               estimated && `File dates are estimated from snapshots of the file tree.${token ? "" : " Add a token to read real diffs."}`,
-              behind && `Newer commits couldn't be read from GitHub, so this ends on ${formatDate(organism.data.frames[organism.data.frames.length - 1].t)}.`,
-              organism?.data.startsLate && `GitHub couldn't return the oldest commits, so this starts on ${formatDate(organism.data.frames[0].t)}.`,
-              organism?.data.cutAt && `GitHub cuts very large file trees short: this one ends at ${organism.data.cutAt.split("/").slice(0, 2).join("/")}.`,
-              drawn && `Drawing ${formatCount(organism!.leaves.length)} of ${formatCount(organism!.sampledFrom)} files, counting deleted ones.`,
+              year && !sampled && shown < year.total && `Drawing ${formatCount(shown)} of ${formatCount(year.total)} commits.`,
+              sampled && `Drawing ${formatCount(shown)} of ${formatCount(year.total)} commits, so counts per repo are estimates.${token ? "" : " Add a token to read more."}`,
+              year?.close && `Only repos owned by ${year.login} or their public organisations are counted.`,
+              behind && `Newer commits couldn't be read from GitHub, so this ends on ${formatDate(story!.data.frames[story!.data.frames.length - 1].t)}.`,
+              story?.data.startsLate && `GitHub couldn't return the oldest commits, so this starts on ${formatDate(story!.data.frames[0].t)}.`,
+              story?.data.cutAt && `GitHub cuts very large file trees short: this one ends at ${story!.data.cutAt.split("/").slice(0, 2).join("/")}.`,
+              drawn && `Drawing ${formatCount(tree.leaves.length)} of ${formatCount(tree.sampledFrom)} files, counting deleted ones.`,
             ].filter(Boolean).join(" ")}
           </p>
         )}
       </footer>
 
-      {hover && organism && <Details hover={hover} organism={organism} frame={Math.max(0, frameRef.current)} />}
+      {hover && story && <Details hover={hover} user={year?.login} frame={Math.max(0, frameRef.current)} />}
     </main>
   );
 }
 
-/** Lines changed per step, under the scrubber. */
-function Churn({ organism, mode }: { organism: Organism; mode: Mode }) {
+/** Lines changed, or commits made, per step, under the scrubber. */
+function Churn({ story, mode }: { story: Story; mode: Mode }) {
   const d = useMemo(() => {
     const bins = new Float32Array(300);
-    organism.data.frames.forEach((f, i) => {
-      const at = Math.min(299, Math.floor((organism.frameTime[i] / organism.duration) * 300));
+    story.data.frames.forEach((f, i) => {
+      const at = Math.min(299, Math.floor((story.frameTime[i] / story.duration) * 300));
       for (const [, , add, del] of f.c) bins[at] += add + del;
     });
     const most = Math.log1p(Math.max(...bins)) || 1;
     return [...bins].map((v, i) => (v ? `M${i + 0.5} 20V${(20 - (Math.log1p(v) / most) * 17).toFixed(1)}` : "")).join("");
-  }, [organism]);
+  }, [story]);
   return (
     <svg className="churn" viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true">
       <path d={d} stroke={themes[mode].ink} vectorEffect="non-scaling-stroke" />
@@ -364,15 +390,32 @@ function Churn({ organism, mode }: { organism: Organism; mode: Mode }) {
   );
 }
 
-function Details({ hover, organism, frame }: { hover: Hover; organism: Organism; frame: number }) {
-  const { data } = organism;
-  const { leaf, limb } = hover.target;
+function Details({ hover, user, frame }: { hover: Hover; user?: string; frame: number }) {
+  const { leaf, limb, of: { data } } = hover.target;
   const right = hover.x > innerWidth - 360;
   const low = hover.y > innerHeight - 200;
   const style = {
     left: right ? undefined : hover.x + 18, right: right ? innerWidth - hover.x + 18 : undefined,
     top: low ? undefined : hover.y + 16, bottom: low ? innerHeight - hover.y + 16 : undefined,
   };
+  if (user && limb) {
+    return (
+      <aside style={style}>
+        <p className="path">{data.repo}</p>
+        <p>{limb.path ? `${limb.path}, ` : ""}{plural(limb.leafCount, "commit")}</p>
+      </aside>
+    );
+  }
+  if (user) {
+    const [, t, sha, subject] = data.entries![leaf!.file];
+    return (
+      <aside style={style}>
+        <p className="path">{leaf!.lang.name}</p>
+        <p>{formatDate(t)}</p>
+        <p className="last">{subject} <span>{sha}</span></p>
+      </aside>
+    );
+  }
   if (limb) {
     return (
       <aside style={style}>

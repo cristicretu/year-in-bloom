@@ -47,7 +47,7 @@ const seek = async (page, share) => {
 const desk = { width: 1440, height: 900 };
 
 const diri = async (mode) => {
-  const page = await open(desk);
+  const page = await open(desk, "?repo=cristicretu/diri");
   if (mode === "night") await page.getByRole("button", { name: "Night" }).click();
   for (const share of [0.25, 0.65, 1]) {
     const at = await seek(page, share);
@@ -88,14 +88,29 @@ const remote = async () => {
   await page.close();
 };
 const phone = async () => {
-  const page = await open({ width: 390, height: 844 });
+  const page = await open({ width: 390, height: 844 }, "?repo=cristicretu/diri");
   await seek(page, 1);
   await page.screenshot({ path: `${dir}/diri-phone.png` });
   await page.close();
 };
+// A person's year, at one moment of each season.
+const year = async () => {
+  const page = await open(desk, "?user=cristicretu&year=2026");
+  for (const [name, share] of [["spring", 0.3], ["summer", 0.55], ["autumn", 0.8], ["winter", 1]]) {
+    await page.evaluate((s) => {
+      const el = document.querySelector('input[type="range"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, el.max * s);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, share);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${dir}/year-${name}.png` });
+    console.log(`year ${name}: ${await page.textContent(".date")}, ${await page.textContent(".commit")}`);
+  }
+  await page.close();
+};
 // Playback rate, measured alone so other pages do not compete for the GPU.
-const rate = async (repo) => {
-  const page = await open(desk, `?repo=${repo}`);
+const rate = async (what) => {
+  const page = await open(desk, `?${what}`);
   const r = await page.evaluate(() => new Promise((done) => {
     const gaps = [];
     const start = performance.now();
@@ -109,12 +124,14 @@ const rate = async (repo) => {
       done({ fps: (1000 * gaps.length) / gaps.reduce((a, b) => a + b), p95: gaps[Math.floor(gaps.length * 0.95)], max: gaps.at(-1) });
     });
   }));
-  console.log(`playback ${repo}: ${r.fps.toFixed(1)} fps, p95 ${r.p95.toFixed(1)} ms, worst ${r.max.toFixed(1)} ms`);
+  console.log(`playback ${what}: ${r.fps.toFixed(1)} fps, p95 ${r.p95.toFixed(1)} ms, worst ${r.max.toFixed(1)} ms`);
   await page.close();
 };
-await rate("cristicretu/diri");
-await rate("sveltejs/svelte");
-await Promise.all([diri("day"), diri("night"), places(), remote(), phone()]);
+await rate("user=cristicretu&year=2026");
+await rate("repo=sveltejs/svelte");
+// Three pages at a time: six of these at once can bring Chrome down.
+await Promise.all([diri("day"), diri("night"), year()]);
+await Promise.all([places(), remote(), phone()]);
 await browser.close();
 await server.close();
 console.log(errors.length ? `console errors:\n${errors.join("\n")}` : "console errors: 0");

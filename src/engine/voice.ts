@@ -1,8 +1,8 @@
-import type { Organism } from "./organism";
+import type { Story } from "./organism";
 import { seedOf } from "./place";
 
 /** What a step sounds like: up to three notes, one for each directory it changed most, as [seed, lines changed]. */
-export function voicesOf(o: Organism, frame: number): [seed: number, size: number][] {
+export function voicesOf(o: Story, frame: number): [seed: number, size: number][] {
   const dirs = new Map<string, number>();
   for (const [f, , add, del] of o.data.frames[frame].c) {
     const path = o.data.files[f], dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
