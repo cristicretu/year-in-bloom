@@ -59,8 +59,10 @@ export class Scene {
   readonly camera = new THREE.PerspectiveCamera(36, 1, 1, 20000);
   private sun = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 10);
   /** The tree casts shadows; the world only receives them. */
-  private tree = new THREE.Scene();
-  private world = new THREE.Scene();
+  private tree = new THREE.Group();
+  private world = new THREE.Group();
+  /** Everything at once. Each call to render copies the whole smoothed picture out, so the frame is drawn in one. */
+  private stage = new THREE.Scene();
   private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   private quadScene = new THREE.Scene();
   private bare = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -79,6 +81,8 @@ export class Scene {
     uHub: { value: new THREE.Vector3() }, uFace: { value: 0 }, uFoot: { value: 0 }, uSwing: { value: new THREE.Vector4(0, 0, 0, 1e6) },
   };
   private sky = raw(S.QUAD_VERT, S.SKY_FRAG, this.u, flat);
+  /** The same sky behind everything, painted last and only where nothing covers it. */
+  private backdrop = raw(S.FAR_VERT, S.SKY_FRAG, this.u, { depthWrite: false });
   private cloud = raw(S.QUAD_VERT, S.CLOUD_FRAG, { uNight: this.u.uNight, uSpan: this.u.uSpan, uSeed: this.u.uSeed, uCloud: this.u.uCloud, uLayer: { value: 0 } }, flat);
   private brush = raw(S.QUAD_VERT, S.BRUSH_FRAG, { uImage: { value: null }, uPixel: { value: new THREE.Vector2() } }, flat);
   private glow = raw(S.QUAD_VERT, S.GLOW_FRAG, { uImage: { value: null }, uStep: { value: new THREE.Vector2() }, uCut: { value: 0.9 } }, flat);
@@ -112,11 +116,15 @@ export class Scene {
   private lit = new Map<Limb, number>();
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
     this.renderer.autoClear = false;
     this.bare.needsUpdate = true;
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
+    const behind = new THREE.Group(), far = new THREE.Mesh(this.quad.geometry, this.backdrop);
+    far.frustumCulled = false;
+    behind.add(far);
+    [this.tree, this.world, behind].forEach((g, i) => { g.renderOrder = i; this.stage.add(g); });
     this.camera.layers.enable(1); // what the water does not mirror
     this.twin.matrixAutoUpdate = this.twin.matrixWorldAutoUpdate = false;
     const wide = Math.min(8192, this.renderer.capabilities.maxTextureSize, matchMedia("(max-width: 720px)").matches ? 4096 : 8192);
@@ -186,7 +194,7 @@ export class Scene {
     this.renderer.setSize(w, h, false);
     this.targets.forEach((t) => t.dispose());
     const make = (tw: number, th: number, samples = 0, depth = false) =>
-      new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType, samples, depthBuffer: depth, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, resolveDepthBuffer: false });
     const q = 4;
     this.targets = [make(w, h, 4, true), make(w, h), make(Math.ceil(w / q), Math.ceil(h / q)), make(Math.ceil(w / q), Math.ceil(h / q))];
     this.mirror?.dispose();
@@ -412,7 +420,7 @@ export class Scene {
   }
 
   /** Layer 1 is left out of reflections. */
-  private add(scene: THREE.Scene, g: THREE.BufferGeometry, m: THREE.Material, order = 0, layer = 0) {
+  private add(scene: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, order = 0, layer = 0) {
     g.boundingSphere = new THREE.Sphere(); // never culled, so never measured
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
@@ -857,9 +865,7 @@ export class Scene {
     if (this.place.ground.water > -50) this.reflect();
     r.setRenderTarget(main);
     r.clear();
-    this.pass(this.sky, main);
-    r.render(this.tree, this.camera);
-    r.render(this.world, this.camera);
+    r.render(this.stage, this.camera);
     // Brush strokes scale with the picture, not with the screen's pixels.
     const dab = Math.max(0.55, Math.min(main.height, main.width * 1.25) / 1900);
     this.brush.uniforms.uImage.value = main.texture;

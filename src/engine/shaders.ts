@@ -571,6 +571,8 @@ void main() {
 }`;
 
 export const QUAD_VERT = /* glsl */ `in vec3 position; out vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+/** The same, at the far end of the scene. */
+export const FAR_VERT = QUAD_VERT.replace("0.0, 1.0); }", "1.0, 1.0); }");
 
 /** Cumulus, painted once into a panorama. Billows come from cells, so edges scallop like cauliflower. */
 export const CLOUD_FRAG = /* glsl */ `
