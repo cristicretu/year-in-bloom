@@ -298,9 +298,7 @@ export function App() {
   const { top, rest } = topShares(shares, 5);
   const behind = (story?.data.stale || year?.stale) && formatDate(story!.data.frames[story!.data.frames.length - 1].t) !== formatDate(Date.now() / 1000);
   const estimated = story && Object.keys(story.data.windows ?? {}).length > 0;
-  const [tree] = garden?.trees ?? [], drawn = tree && !year && tree.sampledFrom > tree.leaves.length;
-  const shown = year ? [...garden!.trees, ...(garden!.bed ? [garden!.bed] : [])].reduce((n, o) => n + o.leaves.length, 0) : 0;
-  const sampled = year && year.commits.length < year.total, everything = story?.data.commits ?? 0, unit = garden && unitOf(garden);
+  const sampled = year && year.commits.length < year.total;
 
   return (<>
     <i className="edge" /><i className="edge foot" />
@@ -419,18 +417,15 @@ export function App() {
           </div>
           <button className="reset" disabled={!away} onClick={() => player.current!.home()}>Reset view</button>
         </div>
-        {(estimated || drawn || sampled || year?.close || (year && shown < everything) || !!garden?.town.length || story?.data.cutAt || story?.data.startsLate || behind) && (
+        {(estimated || sampled || year?.close || story?.data.cutAt || story?.data.startsLate || behind) && (
           <p className="note">
             {[
               estimated && `File dates are estimated from snapshots of the file tree.${token ? "" : " Add a token to read real diffs."}`,
-              garden?.town.length && `The town is work GitHub counts but doesn't name, ${formatCount(garden.lot)} contributions to a house.`,
-              year && !sampled && shown < everything && `Drawing ${formatCount(shown)} of ${plural(everything, unit!)}.`,
-              sampled && `Drawing ${formatCount(shown)} of ${plural(everything, unit!)}, so counts per repo are estimates.${token ? "" : " Add a token to read more."}`,
+              sampled && `Counts per repo are estimates.${token ? "" : " Add a token to read more."}`,
               year?.close && `By name, only repos owned by ${year.login} or their public organisations are counted.`,
               behind && `Newer commits couldn't be read from GitHub, so this ends on ${formatDate(story!.data.frames[story!.data.frames.length - 1].t)}.`,
               story?.data.startsLate && `GitHub couldn't return the oldest commits, so this starts on ${formatDate(story!.data.frames[0].t)}.`,
               story?.data.cutAt && `GitHub cuts very large file trees short: this one ends at ${story!.data.cutAt.split("/").slice(0, 2).join("/")}.`,
-              drawn && `Drawing ${formatCount(tree.leaves.length)} of ${formatCount(tree.sampledFrom)} files, counting deleted ones.`,
             ].filter(Boolean).join(" ")}
           </p>
         )}

@@ -27,7 +27,7 @@ It runs on Cloudflare. Files are served as they are, and `worker/index.js` answe
 - The twelve busiest days, of at least eight commits, hang a lantern in the repo that took most of the day, if it is a tree.
 - The small folk in the grass each look after one repo. They wear its colour and turn up on the day of its first commit, up to 26 of them.
 - Colours tell repos apart. They do not stand for languages, and Shuffle deals them again.
-- A year of more than 6,400 commits is thinned, small trees least. The interface says how many are drawn.
+- A year of more than 6,400 commits is thinned, small trees least.
 
 
 ## How a repo becomes a tree
