@@ -9,13 +9,14 @@ const dir = "qa";
 mkdirSync(dir, { recursive: true });
 const server = await preview({ preview: { port: 5210 } });
 const url = server.resolvedUrls.local[0];
-const browser = await chromium.launch({ channel: process.env.CHANNEL ?? "chrome", args: ["--use-angle=metal", "--enable-gpu"] });
 const errors = [];
 const watch = (page) => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(e.message));
 };
+// Each job gets its own browser: Chrome 162 closes its pages about 31 seconds after launch, even blank ones.
 const open = async (size, query = "") => {
+  const browser = await chromium.launch({ channel: process.env.CHANNEL ?? "chrome", args: ["--use-angle=metal", "--enable-gpu"] });
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 });
   watch(page);
   await page.goto(url + query);
@@ -54,7 +55,7 @@ const diri = async (mode) => {
     await page.screenshot({ path: `${dir}/diri-${mode}-${share * 100}.png` });
     console.log(`diri ${mode} ${share * 100}%: ${at}`);
   }
-  await page.close();
+  await page.context().browser().close();
 };
 // The same repo in shuffled places, one for each season.
 const places = async () => {
@@ -62,7 +63,7 @@ const places = async () => {
     const page = await open(desk, `?repo=cristicretu/diri&place=${place}`);
     await seek(page, 1);
     await page.screenshot({ path: `${dir}/place-${name}.png` });
-    await page.close();
+    await page.context().browser().close();
   }
 };
 const remote = async () => {
@@ -78,20 +79,20 @@ const remote = async () => {
   // A failed load leaves the previous tree up, which must not be saved under this repo's name.
   if (fault) {
     process.exitCode = 1;
-    return page.close();
+    return page.context().browser().close();
   }
   const slug = live.replace("/", "-");
   for (const share of [0.4, 1]) {
     console.log(`  ${share * 100}%: ${await seek(page, share)}`);
     await page.screenshot({ path: `${dir}/live-${slug}-${share * 100}.png` });
   }
-  await page.close();
+  await page.context().browser().close();
 };
 const phone = async () => {
   const page = await open({ width: 390, height: 844 }, "?repo=cristicretu/diri");
   await seek(page, 1);
   await page.screenshot({ path: `${dir}/diri-phone.png` });
-  await page.close();
+  await page.context().browser().close();
 };
 // A person's year, at one moment of each season.
 const year = async () => {
@@ -106,7 +107,7 @@ const year = async () => {
     await page.screenshot({ path: `${dir}/year-${name}.png` });
     console.log(`year ${name}: ${await page.textContent(".date")}, ${await page.textContent(".commit")}`);
   }
-  await page.close();
+  await page.context().browser().close();
 };
 // Playback rate, measured alone so other pages do not compete for the GPU.
 const rate = async (what) => {
@@ -125,13 +126,11 @@ const rate = async (what) => {
     });
   }));
   console.log(`playback ${what}: ${r.fps.toFixed(1)} fps, p95 ${r.p95.toFixed(1)} ms, worst ${r.max.toFixed(1)} ms`);
-  await page.close();
+  await page.context().browser().close();
 };
 await rate("user=cristicretu&year=2026");
 await rate("repo=sveltejs/svelte");
-// Three pages at a time: six of these at once can bring Chrome down.
 await Promise.all([diri("day"), diri("night"), year()]);
 await Promise.all([places(), remote(), phone()]);
-await browser.close();
 await server.close();
 console.log(errors.length ? `console errors:\n${errors.join("\n")}` : "console errors: 0");
