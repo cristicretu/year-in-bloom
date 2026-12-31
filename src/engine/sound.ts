@@ -42,6 +42,11 @@ export class Sound {
   private bus: GainNode;
   /** Everything that plays the tune, so it can make room for a pop. */
   private band: GainNode;
+  private wind: GainNode;
+  /** How fast the work is going, 0 to 1, and how much longer than written each eighth lasts because of it. */
+  private pace = 0;
+  private slow = 1;
+  private get eighth() { return this.song.eighth * this.slow; }
   private room: GainNode;
   private echo: GainNode;
   private outside: GainNode;
@@ -125,6 +130,9 @@ export class Sound {
     this.outside = c.createGain();
     this.outside.connect(this.bus);
     // Two bands of wind that breathe at rates with no common beat.
+    this.wind = c.createGain();
+    this.wind.gain.value = 0.8;
+    this.wind.connect(this.outside);
     for (const [freq, q, level, rate] of [[300, 0.6, 0.011, 0.071], [1100, 0.8, 0.0024, 0.113]]) {
       const src = c.createBufferSource(), band = filter("bandpass", freq, q), g = c.createGain(), a = c.createOscillator(), b = c.createOscillator(), ga = c.createGain(), gb = c.createGain(), sweep = c.createGain();
       src.buffer = this.noise; src.loop = true;
@@ -132,7 +140,7 @@ export class Sound {
       a.frequency.value = rate; b.frequency.value = rate * 2.63;
       ga.gain.value = level * 0.5; gb.gain.value = level * 0.3; sweep.gain.value = freq * 0.3;
       a.connect(ga).connect(g.gain); b.connect(gb).connect(g.gain); a.connect(sweep).connect(band.frequency);
-      src.connect(band).connect(g).connect(this.outside);
+      src.connect(band).connect(g).connect(this.wind);
       src.start(); a.start(); b.start();
     }
     this.night = c.createGain();
@@ -189,15 +197,18 @@ export class Sound {
     void this.ctx.close();
   }
 
-  /** One step of the story, `u` of the way through it. `heat` is how busy it was, 0 to 1. */
-  play(notes: Note[], pops: Pop[], u: number, heat: number) {
+  /** One step of the story, `u` of the way through it. `heat` is how busy it was, and `pace` how fast the weeks around it went, 0 to 1. */
+  play(notes: Note[], pops: Pop[], u: number, heat: number, pace: number) {
     if (this.ctx.state !== "running") return;
     if (this.step < 0) {
       this.step = 0;
+      this.slow = 1.13 - 0.36 * pace;
       this.due = this.ctx.currentTime + 0.08;
       this.heat = heat;
     }
     this.far = u;
+    this.pace = pace;
+    this.breeze(0.8 + 7 * pace ** 1.5, 0.8);
     this.want = Math.max(this.want, heat);
     for (const n of notes) if (n.kind !== "tink" && n.kind !== "tock") this.waiting.push(n); else this.last[n.kind] = n;
     for (const p of [...pops].sort((a, b) => Number(b.first) - Number(a.first) || Number(a.small ?? false) - Number(b.small ?? false))) this.pop(p);
@@ -207,7 +218,7 @@ export class Sound {
    * and a crowd goes twice as fast, like corn in a pan. No new repo or house is left out; the others give way.
    */
   private pop(p: Pop) {
-    const now = this.ctx.currentTime, half = this.song.eighth / 2, soon = now + 0.012;
+    const now = this.ctx.currentTime, half = this.eighth / 2, soon = now + 0.012;
     let t = this.due;
     while (t - half > soon) t -= half;
     while (t < soon) t += half;
@@ -226,7 +237,7 @@ export class Sound {
     room.setTargetAtTime(1, t + (whole && !small ? 0.2 : 0.07), 0.16);
     if (home) { this.tap(t, pan); this.sound("pop", at(0), t, 0.6, pan, 0.25); return; }
     const level = (first ? 0.8 : 0.52) * (small ? 0.5 : 1) * 1.03 ** voice; // the high ones are over sooner
-    (whole && !small ? CALLS[voice % CALLS.length] : [0]).forEach((up, i) => this.sound("pop", at(voice + 4 + up), t + i * this.song.eighth * 0.25, vary(level * (i ? 0.8 : 1), 0.08), pan, 0.25));
+    (whole && !small ? CALLS[voice % CALLS.length] : [0]).forEach((up, i) => this.sound("pop", at(voice + 4 + up), t + i * this.eighth * 0.25, vary(level * (i ? 0.8 : 1), 0.08), pan, 0.25));
   }
   /** Someone under the pointer says who they are. */
   greet(voice: number, pan: number) {
@@ -240,10 +251,12 @@ export class Sound {
     this.lastHover = now + 0.05;
     this.sound(kind === "tock" ? "thumb" : "box", this.song.near(kind === "tock" ? step - 5 : step, Math.floor(Math.max(0, this.step) / 8)), now + 0.004, kind === "tock" ? 0.3 : 0.2, pan, 0.4);
   }
+  private breeze(level: number, ease: number) { this.wind.gain.setTargetAtTime(level, this.ctx.currentTime, ease); }
   /** The story has stopped. If it got to its end, so does the tune. */
   rest() {
     if (this.step < 0) return;
     const at = this.due;
+    this.breeze(1.4, 1.5);
     const done = this.far > 0.97;
     this.halt(done ? 2.4 : 1.1);
     if (!done || this.ctx.state !== "running") return;
@@ -265,17 +278,19 @@ export class Sound {
     // After a stall, carry on from here instead of rushing to catch up.
     if (this.due < now - 0.3) this.due = now + 0.05;
     while (this.due < now + 0.16) {
-      this.eighth(this.step, this.due);
+      this.bar(this.step, this.due);
       this.step++;
-      this.due += this.song.eighth * (this.step % 2 ? 1.1 : 0.9); // a slight lilt
+      this.slow += (1.13 - 0.36 * this.pace - this.slow) * 0.06;
+      this.due += this.eighth * (this.step % 2 ? 1.1 : 0.9); // a slight lilt
     }
   }
-  private eighth(step: number, t: number) {
+  private bar(step: number, t: number) {
     const { song } = this, pos = step % 8, at = Math.floor(step / 8), bar = song.bar(at), all = [bar.bass, ...bar.tones];
     this.heat += (this.want - this.heat) * (this.want > this.heat ? 0.5 : 0.16);
     this.want *= 0.55;
     const h = this.heat * SWELL[at % 8], soft = (v: number) => vary(v, 0.12), late = () => t + rnd(0, 0.014);
     if (pos === 0) {
+      this.delay.delayTime.setTargetAtTime(this.eighth * 3, t, 0.4);
       this.chord(bar.tones, bar.bass, t);
       this.sound("bass", bar.bass, late(), soft(0.27 + 0.08 * h), 0, 0.12);
     }

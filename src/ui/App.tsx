@@ -23,6 +23,7 @@ export function App() {
   const counter = useRef<HTMLSpanElement>(null);
   const date = useRef<HTMLSpanElement>(null);
   const fileCount = useRef<HTMLSpanElement>(null);
+  const lately = useRef<HTMLParagraphElement>(null);
   const frameRef = useRef(-1);
   const gardenRef = useRef<Garden | null>(null);
   const loaded = useRef<Loaded | null>(null);
@@ -109,11 +110,12 @@ export function App() {
     if (date.current!.textContent !== day) date.current!.textContent = day;
     if (frame !== frameRef.current) {
       sound.current?.setAir(airOf(g, place.current, frame));
-      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), popsOf(g, frameRef.current, frame, player.current!.panOf), time / o.duration, heatOf(g, frame));
+      if (playingRef.current && sound.current) sound.current.play(notesOf(g, frame, player.current!.panOf), popsOf(g, frameRef.current, frame, player.current!.panOf), time / o.duration, heatOf(g, frame), g.pace.wind[frame]);
       frameRef.current = frame;
       const total = (about && !g.year ? "~" : "") + formatCount(o.data.commits);
       counter.current!.textContent = `${f.gap || about ? "~" : ""}${(o.data.commits < 1000 ? String(f.n).padStart(String(o.data.commits).length, "0") : formatCount(f.n))} / ${total}${unit === "commit" ? "" : " contributions"}`;
       fileCount.current!.textContent = !f.k ? "" : g.year && about ? `${f.k}+ repos` : plural(f.k, g.year ? "repo" : "file");
+      lately.current!.textContent = g.pace.month[frame] ? `${about && !g.year ? "~" : ""}${formatCount(g.pace.month[frame])} in the last 30 days` : "";
       range.current?.setAttribute("aria-valuetext", `${unit === "commit" ? "Commit" : "Contribution"} ${f.n} of ${o.data.commits}, ${formatDate(f.t)}`);
     }
     const now = performance.now();
@@ -337,6 +339,7 @@ export function App() {
           <div className="now">
             <p className="date"><span ref={date} /></p>
             <p className="commit">{garden && unitOf(garden) === "commit" && "Commit "}<span ref={counter} /></p>
+            <p ref={lately} />
             <p className="subject" key={subject.key}>{subject.text}</p>
           </div>
           <div className="legend">

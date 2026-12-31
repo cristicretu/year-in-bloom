@@ -20,7 +20,7 @@ float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.28 + noise
 
 const COMMON = /* glsl */ `
 precision highp float; precision highp sampler2D;
-uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall, uGrow, uPop;
+uniform float uTime, uSpeed, uDim, uScale, uLift, uBole, uNight, uClock, uHaze, uSnow, uTall, uGrow, uPop, uGale, uBlow, uLean;
 uniform vec3 uGrass[4]; uniform vec3 uPath;
 uniform vec3 uSun, uLit, uShade, uAir, uPulse, uEye, uCrown;
 /** Where this tree stands. */
@@ -30,14 +30,21 @@ uniform sampler2D uShadow;
 ${NOISE}
 ${LAND}
 /** Squash and stretch about the foot: above zero is taller and thinner. */
-vec3 bounce(vec3 w) { return uRoot + (w - uRoot) * vec3(1.0 - 0.55 * uPop, 1.0 + uPop, 1.0 - 0.55 * uPop); }
+vec3 bounce(vec3 w) {
+  vec3 d = (w - uRoot) * vec3(1.0 - 0.55 * uPop, 1.0 + uPop, 1.0 - 0.55 * uPop);
+  d.xz += vec2(1.0, 0.3) * uLean * d.y * max(d.y, 0.0); // the wind bends it, most at the top
+  return uRoot + d;
+}
 float wave(float t0, float d) {
   float x = uSpeed * (uTime - t0) - d;
   float on = step(0.0, x) * step(0.0, t0);
   return on * (exp(-x / (uSpeed * 0.10)) + 0.22 * exp(-x / (uSpeed * 0.34)));
 }
-/** Slow gusts that cross the hill, shared by grass, leaves and lanterns. */
-float gust(vec2 p) { return noise(p / uScale * 1.7 - vec2(uClock * 0.42, uClock * 0.16)); }
+/**
+ * Gusts that cross the hill, shared by grass, leaves and lanterns. uBlow is a clock that runs faster in a
+ * stronger wind, and uGale is how strong it is, 0 to 1.
+ */
+float gust(vec2 p) { return noise(p / uScale * 1.7 - vec2(uBlow * 0.42, uBlow * 0.16)); }
 float sunlit(vec3 w) {
   vec3 q = (uShadowMat * vec4(w, 1.0)).xyz * 0.5 + 0.5;
   if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) return 1.0;
@@ -48,7 +55,7 @@ float sunlit(vec3 w) {
   }
   return s / 6.0;
 }
-float clouds(vec2 p) { return smoothstep(0.42, 0.62, fbm(p / uScale * 0.55 - vec2(uClock * 0.03, 0.0))); }
+float clouds(vec2 p) { return smoothstep(0.42, 0.62, fbm(p / uScale * 0.55 - vec2(uBlow * 0.03, 0.0))); }
 vec3 tone(vec3 base, float lit, float drain) {
   // Moonlight drains colour toward blue.
   base = mix(base, dot(base, vec3(0.3, 0.55, 0.15)) * vec3(0.72, 0.95, 1.3), uNight * drain);
@@ -181,8 +188,8 @@ void main() {
   float turn = iKind.z * 6.2832, cs = cos(turn), sn = sin(turn);
   vec3 off = vec3(aOff.x * cs - aOff.z * sn, aOff.y * 0.86, aOff.x * sn + aOff.z * cs);
   vec3 p = bounce(mid + off * R * g);
-  float blow = gust(p.xz + p.y * 0.4) - 0.35;
-  p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uClock * 2.3 + aRnd.y * 40.0), cos(uClock * 1.9 + aRnd.x * 40.0), 0.0) * R * 0.035;
+  float blow = (gust(p.xz + p.y * 0.4) - 0.35) * (0.65 + 0.9 * uGale) + 0.25 * uGale;
+  p += vec3(1.0, 0.12, 0.4) * blow * R * 0.42 + vec3(sin(uBlow * 2.3 + aRnd.y * 40.0), cos(uBlow * 1.9 + aRnd.x * 40.0), 0.0) * R * (0.03 + 0.03 * uGale);
   // Deleted files let go: leaves drift down and stay in the grass.
   float fall = max(0.0, uTime - iLife.y - aRnd.y * 1.3);
   float rest = land(p.xz);
@@ -240,7 +247,7 @@ void main() {
   vGlow = step(0.0, iLife.z) * step(0.0, hit) * exp(-hit * 2.0);
   float grown = step(iNeed, iTouch) * (1.0 - clamp((uTime - iLife.y) / 1.0, 0.0, 1.0));
   vec3 hang = uRoot + iTip + vec3(0.0, uLift - 9.0, 0.0);
-  float swing = (gust(hang.xz) - 0.4) * 0.5 + 0.06 * sin(uClock * 1.7 + iTip.x);
+  float swing = (gust(hang.xz) - 0.4) * 0.5 * (0.7 + uGale) - 0.35 * uGale + 0.06 * sin(uClock * 1.7 + iTip.x);
   vec3 p = position * 2.1 * (uScale / 110.0 * 0.5 + 0.6) * grown;
   float drop = p.y - 4.4;
   p.x += -drop * swing; vL = position; vN = normal; vW = bounce(hang) + p; vOn = grown;
@@ -289,7 +296,7 @@ void main() {
   float h = position.y, H = uScale * 0.043 * iRnd.y * uTall;
   float g = gust(iPos.xz), a = iRnd.x * 6.2832;
   vec2 side = vec2(cos(a), sin(a));
-  vec2 lean = (vec2(-side.y, side.x) * (iRnd.w - 0.4) * 0.7 + vec2(1.0, 0.4) * (g * 1.1 - 0.1) + 0.05 * sin(uClock * 3.0 + iRnd.z * 30.0)) * h * h * H;
+  vec2 lean = (vec2(-side.y, side.x) * (iRnd.w - 0.4) * 0.7 + vec2(1.0, 0.4) * ((g * 1.1 - 0.1) * (0.7 + 0.9 * uGale) + 0.35 * uGale) + 0.05 * sin(uBlow * 3.0 + iRnd.z * 30.0)) * h * h * H;
   vec3 p = iPos + vec3(side.x * position.x * H * 0.085 + lean.x, h * H * (1.0 - 0.25 * g * h), side.y * position.x * H * 0.085 + lean.y);
   vec3 base = meadow(iPos.xz) * (0.72 + 0.52 * h) * (0.88 + 0.24 * iRnd.z);
   base += uGrass[3] * smoothstep(0.55, 0.85, g) * h * 0.34;
@@ -310,7 +317,7 @@ void main() {
   float gone = clamp((uTime - iLife.y) / 1.2, 0.0, 1.0);
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   float size = iKind.y * g * (1.0 - gone) * (1.0 + 0.2 * vGlow);
-  vW = iTip + vec3(1.0, 0.0, 0.4) * (gust(iTip.xz) - 0.35) * uScale * 0.012 * iKind.x + (right * position.x + up * position.y * 0.86) * size;
+  vW = iTip + vec3(1.0, 0.0, 0.4) * ((gust(iTip.xz) - 0.35) * (0.7 + uGale) + 0.4 * uGale) * uScale * 0.012 * iKind.x + (right * position.x + up * position.y * 0.86) * size;
   vP = position; vC = iColor; vFocus = iFocus; vSeed = iKind.z;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
 }`;
@@ -335,7 +342,7 @@ void main() {
   vW = position; vN = normal; vC = color; vLamp = aLamp; vHot = 0.0;
   if (aSpin > 0.5) {
     // Sails turn in the plane they face.
-    vec3 across = vec3(cos(uFace), 0.0, -sin(uFace)), d = position - uHub; float a = uClock * 0.32, x = dot(d, across), out_ = dot(d, vec3(sin(uFace), 0.0, cos(uFace)));
+    vec3 across = vec3(cos(uFace), 0.0, -sin(uFace)), d = position - uHub; float a = uBlow * 0.32, x = dot(d, across), out_ = dot(d, vec3(sin(uFace), 0.0, cos(uFace)));
     vW = uHub + across * (x * cos(a) - d.y * sin(a)) + vec3(0.0, x * sin(a) + d.y * cos(a), 0.0) + vec3(sin(uFace), 0.0, cos(uFace)) * out_;
   }
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
@@ -383,11 +390,11 @@ out vec3 vW, vN, vC; out float vLamp, vHot;
 void main() {
   float age = clamp((uTime - iBorn - 0.4) / 0.9, 0.0, 1.0), size = uScale * iSpot.w * (1.0 - pow(1.0 - age, 3.0)) * (1.0 + 0.3 * sin(age * 3.14159));
   // It walks a while, then stops to look about.
-  float t = uClock * 0.16 + iSpot.z * 40.0, go = smoothstep(-0.25, 0.35, sin(t * 1.7)), a = t + 0.55 * sin(t * 1.7 + 3.14159) + iSpot.z * 9.0, r = 0.1 + 0.12 * fract(iSpot.z * 7.7);
+  float t = uBlow * 0.16 + iSpot.z * 40.0, go = smoothstep(-0.25, 0.35, sin(t * 1.7)), a = t + 0.55 * sin(t * 1.7 + 3.14159) + iSpot.z * 9.0, r = 0.1 + 0.12 * fract(iSpot.z * 7.7);
   vec2 g = (iSpot.xy + vec2(cos(a), sin(a)) * r) * uScale;
-  float hop = abs(sin(uClock * 6.5 + iSpot.z * 20.0)) * go, face = mix(-1.35 + sin(uClock * 0.5 + iSpot.z * 30.0) * 0.8, -(a + 1.5708), go);
+  float hop = abs(sin(uBlow * 6.5 + iSpot.z * 20.0)) * go, face = mix(-1.35 + sin(uBlow * 0.5 + iSpot.z * 30.0) * 0.8, -(a + 1.5708), go);
   float cs = cos(face), sn = sin(face); mat3 turn = mat3(cs, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, cs);
-  vec3 p = position; p.y *= 1.0 + 0.1 * hop - 0.05 * go; p.z += sin(uClock * 6.5 * 0.5 + iSpot.z * 20.0) * 0.12 * p.y * go;
+  vec3 p = position; p.y *= 1.0 + 0.1 * hop - 0.05 * go; p.z += sin(uBlow * 6.5 * 0.5 + iSpot.z * 20.0) * 0.12 * p.y * go;
   vW = vec3(g.x, land(g) + hop * size * 0.22, g.y) + turn * p * size;
   vN = turn * normal; vC = abs(aLamp - 5.0) < 0.5 ? iColor : color; vLamp = aLamp; vHot = 0.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
@@ -399,13 +406,13 @@ ${COMMON}
 uniform float uRails;
 in vec3 position, normal, color; in float aLamp; in vec4 iWay; in vec4 iSelf; out vec3 vW, vN, vC; out float vLamp, vHot;
 void main() {
-  vec3 p = position; float t = uClock * iSelf.y + iSelf.z * 6.2832, size = iSelf.x, yaw = 0.0; vec3 at;
-  if (uRails > 0.5) at = vec3(mod(uClock * 0.42 + iSelf.z * 34.0, 34.0) - 17.0, iWay.yz);
+  vec3 p = position; float t = uBlow * iSelf.y + iSelf.z * 6.2832, size = iSelf.x, yaw = 0.0; vec3 at;
+  if (uRails > 0.5) at = vec3(mod(uBlow * 0.42 + iSelf.z * 34.0, 34.0) - 17.0, iWay.yz);
   else {
     // A long slow oval, nose first.
     vec2 dir = vec2(-sin(t) * iWay.w, cos(t) * iWay.w * 0.28);
     at = iWay.xyz + vec3(cos(t) * iWay.w, 0.12 * sin(uClock * 0.35 + iSelf.z * 9.0), sin(t) * iWay.w * 0.28); yaw = atan(-dir.y, dir.x);
-    float beat = uClock * (0.7 + 0.9 / (0.6 + size)), tail = clamp(0.35 - p.x, 0.0, 2.0);
+    float beat = uBlow * (0.7 + 0.9 / (0.6 + size)), tail = clamp(0.35 - p.x, 0.0, 2.0);
     if (size > 0.45) p.y += sin(beat - p.x * 1.5) * 0.075 * tail * tail + sin(beat + 1.0) * 0.4 * max(0.0, abs(p.z) - 0.3) * step(-0.5, p.x);
     else p.z += sin(beat * 2.6 + p.x * 5.0) * 0.2 * tail * tail;
   }
@@ -466,20 +473,55 @@ uniform float uDrift, uShare; in vec2 position; in vec4 iRnd; out vec2 vP; out f
 void main() {
   vFly = uNight * (1.0 - uSnow);
   float falls = step(0.5, uDrift) * (1.0 - vFly);
-  float a = iRnd.x * 6.2832, r = sqrt(iRnd.y) * mix(1.5, 2.8, falls), t = uClock * (0.12 + 0.1 * iRnd.z);
+  float a = iRnd.x * 6.2832, r = sqrt(iRnd.y) * mix(1.5, 2.8, falls), t = uBlow * (0.12 + 0.1 * iRnd.z);
   vec2 g = vec2(cos(a), sin(a)) * r + vec2(sin(t * 2.1 + iRnd.w * 9.0), cos(t * 1.7 + iRnd.z * 9.0)) * 0.14;
-  float k = fract(iRnd.z * 7.0 + uClock * (0.035 + 0.03 * iRnd.w));
-  g += falls * vec2(k * 0.9 - 0.4, 0.1 * sin(k * 20.0 + iRnd.x * 9.0));
+  float k = fract(iRnd.z * 7.0 + uBlow * (0.035 + 0.03 * iRnd.w));
+  g += falls * vec2(k * (0.7 + 3.4 * uGale) - (0.3 + 1.7 * uGale), 0.1 * sin(k * 20.0 + iRnd.x * 9.0));
   float y = mix(0.05 + iRnd.z * mix(1.3, 0.5, uNight) + 0.05 * sin(t * 5.0 + iRnd.x * 20.0), (1.0 - k) * 3.2, falls);
   vec3 p = vec3(g.x, 0.0, g.y) * uScale; p.y = max(land(p.xz), uWater * uScale) + y * uScale;
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  float turn = (uClock * (0.6 + iRnd.w) + iRnd.x * 6.0) * step(0.5, uDrift);
+  float turn = (uBlow * (0.6 + iRnd.w) + iRnd.x * 6.0) * step(0.5, uDrift);
   vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (position * vec2(1.0, mix(1.0, 0.35 + 0.35 * abs(sin(turn * 1.3)), step(1.5, uDrift) * falls)));
   float size = mix(uDrift < 0.5 ? 0.0055 : uDrift < 1.5 ? 0.009 : 0.0165, 0.017, vFly) * (0.7 + 0.6 * iRnd.y) * step(fract(iRnd.w * 13.7), mix(uShare, 0.2, vFly * step(uShare, 0.999)));
   p += (right * q.x + up * q.y) * uScale * size * smoothstep(0.9, 2.6, distance(p, uEye) / uScale);
-  vP = position; vA = mix(uDrift < 0.5 ? 0.55 : smoothstep(0.0, 0.08, k) * 0.95, pow(0.5 + 0.5 * sin(uClock * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), vFly);
+  vP = position; vA = mix(uDrift < 0.5 ? 0.55 : smoothstep(0.0, 0.08, k) * 0.95, pow(0.5 + 0.5 * sin(uBlow * (0.7 + iRnd.w) + iRnd.x * 30.0), 3.0), vFly);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
+/** The wind itself, as a painter would draw it: a long thin stroke that sometimes turns a loop. */
+export const STREAK_VERT = /* glsl */ `
+${COMMON}
+in vec2 position; in vec4 iRnd; out vec2 vP; out float vA;
+vec3 along(float s) {
+  float at = 0.35 + 0.3 * iRnd.z, x = mix(-3.4, 3.4, s), y = 0.09 * sin(s * 9.0 + iRnd.x * 30.0) + 0.05 * sin(s * 21.0 + iRnd.y * 30.0);
+  // One turn, for some of them.
+  float k = clamp((s - at) / 0.085, 0.0, 1.0), a = k * 6.2832, R = 0.13 + 0.12 * iRnd.y, on = step(0.45, iRnd.w);
+  x += on * (sin(a) * R - k * 0.35); y += on * (1.0 - cos(a)) * R;
+  vec2 flow = normalize(vec2(1.0, 0.3)), side = vec2(-flow.y, flow.x);
+  vec2 g = flow * x + side * mix(-1.9, 1.3, iRnd.y);
+  return vec3(g.x, 0.4 + 2.0 * iRnd.z + y, g.y);
+}
+void main() {
+  float turn = uBlow * (0.055 + 0.03 * iRnd.w) + iRnd.x, k = fract(turn), reach = 0.2 + 0.12 * iRnd.y;
+  float s = k * (1.0 + reach) - reach * (1.0 - position.x);
+  vec3 p = along(s) * uScale, q = along(s + 0.004) * uScale;
+  p.y += max(0.0, land(uRoot.xz)); q.y += max(0.0, land(uRoot.xz));
+  vec3 away = normalize(p - uEye), dir = normalize(q - p), side = normalize(cross(dir, away));
+  float thin = sin(3.14159 * position.x); thin = sqrt(max(0.0, thin)) * (0.35 + 0.65 * position.x);
+  p += side * position.y * uScale * 0.0085 * thin * (0.6 + 0.8 * iRnd.y);
+  // More of them as it picks up, and none in still air.
+  vA = smoothstep(0.0, 0.14, uGale - 0.28 - 0.5 * iRnd.w * iRnd.x) * smoothstep(0.0, 0.12, s) * smoothstep(1.0, 0.86, s) * smoothstep(1.2, 2.4, distance(p, uEye) / uScale);
+  vP = vec2(position.x, position.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+export const STREAK_FRAG = /* glsl */ `
+${COMMON}
+in vec2 vP; in float vA; out vec4 o;
+void main() {
+  float a = vA * smoothstep(1.0, 0.45, abs(vP.y)) * smoothstep(0.0, 0.35, vP.x);
+  if (a < 0.004) discard;
+  o = vec4(mix(vec3(1.0, 1.0, 0.98), vec3(0.62, 0.74, 0.95), uNight), a * mix(0.72, 0.4, uNight));
+}`;
+
 export const MOTE_FRAG = /* glsl */ `
 ${COMMON}
 uniform vec3 uMote; uniform float uDrift; in vec2 vP; in float vA, vFly; out vec4 o;
@@ -508,7 +550,7 @@ uniform vec4 uSwing; in vec3 position, normal, color; in float aLamp; out vec3 v
 void main() {
   vec3 top = uRoot + vec3(uSwing.x, uSwing.y + uLift, uSwing.z);
   float seat = land(top.xz) + uScale * 0.1, drop = top.y - seat;
-  float on = smoothstep(0.0, 0.8, uTime - uSwing.w) * step(uScale * 0.25, drop), a = 0.11 * sin(uClock * 1.15) + 0.05 * (gust(top.xz) - 0.4), k = 1.0 - position.y;
+  float on = smoothstep(0.0, 0.8, uTime - uSwing.w) * step(uScale * 0.25, drop), a = 0.11 * sin(uClock * 1.15) + (0.05 + 0.3 * uGale) * (gust(top.xz) - 0.4), k = 1.0 - position.y;
   vW = vec3(top.x, mix(seat, top.y, position.y), top.z) + vec3(position.x, 0.0, position.z) * uScale * 0.05 * on;
   vW += vec3(0.35, 0.0, 1.0) * sin(a) * drop * k * on; vW.y += (1.0 - cos(a)) * drop * k + (1.0 - on) * drop * k;
   vN = normal; vC = color; vLamp = 0.0; vHot = 0.0;
@@ -585,7 +627,7 @@ void main() {
 
 export const SKY_FRAG = /* glsl */ `
 precision highp float; in vec2 vUv; out vec4 o;
-uniform vec3 uRight, uUp, uAhead, uDisc, uAir; uniform float uNight, uClock, uSeed; uniform vec3 uSky[4]; uniform vec3 uNear, uFar; uniform vec2 uSpan; uniform sampler2D uBank, uLoose;
+uniform vec3 uRight, uUp, uAhead, uDisc, uAir; uniform float uNight, uClock, uBlow, uSeed; uniform vec3 uSky[4]; uniform vec3 uNear, uFar; uniform vec2 uSpan; uniform sampler2D uBank, uLoose;
 ${NOISE}
 vec4 layer(sampler2D s, float az, float el, float drift) {
   float y = (el - uSpan.x) / (uSpan.y - uSpan.x);
@@ -610,7 +652,7 @@ void main() {
     float big = hash(i + 21.0);
     col += step(0.8, h) * vec3(0.85, 0.92, 1.0) * smoothstep(0.05 + 0.1 * big * big, 0.0, length(q)) * (0.6 + 0.4 * sin(uClock * (1.0 + 2.0 * h) + h * 90.0)) * smoothstep(0.03, 0.3, el) * (0.5 + big);
   }
-  vec4 loose = layer(uLoose, az, el, uClock * 0.00042), bank = layer(uBank, az, el, uClock * 0.00018);
+  vec4 loose = layer(uLoose, az, el, uBlow * 0.00042), bank = layer(uBank, az, el, uBlow * 0.00018);
   col = mix(col, bank.rgb, bank.a);
   if (uNight > 0.5) {
     col = mix(col, ${c("#ffeebd")} * 1.02 * (0.86 + 0.14 * noise(r.xy * 60.0)), smoothstep(0.029, 0.0278, moon));

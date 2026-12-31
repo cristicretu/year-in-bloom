@@ -5,6 +5,7 @@ import type { Language } from "./languages";
 import { grow, type Organism, type Story } from "./organism";
 import { dice, seedOf } from "./place";
 import { languageCounter, type Share } from "./summary";
+import { paceOf, type Pace } from "./pace";
 import type { Change, Dataset, Frame } from "./types";
 
 export interface Garden {
@@ -24,6 +25,7 @@ export interface Garden {
   feasts: Set<number>;
   /** Who shows themselves at each step. */
   beats: Beat[][];
+  pace: Pace;
   count: (frame: number) => Share[];
 }
 
@@ -36,7 +38,7 @@ const FOLK = 26;
 export function repoGarden(data: Dataset): Garden {
   const o = grow(data);
   const folk = o.byLanguage.slice(0, 12).map(({ lang, leaves }) => ({ color: lang.tint, start: Math.min(...leaves.map((l) => l.start)) }));
-  return { story: o, trees: [o], bed: null, town: [], lot: 0, folk, year: null, feasts: new Set(), beats: folderBeats(data, o.frameTime, folk.map((f) => f.start)), count: languageCounter(data) };
+  return { story: o, trees: [o], bed: null, town: [], lot: 0, folk, year: null, feasts: new Set(), pace: paceOf(data), beats: folderBeats(data, o.frameTime, folk.map((f) => f.start)), count: languageCounter(data) };
 }
 
 /** At most this many trees; a repo needs this many commits to be one. */
@@ -175,7 +177,7 @@ export function yearGarden(year: YearData, seed: number): Garden {
     if (town.some((h) => h.start === frameTime[day])) beats.fresh(day, -1, 0);
     beats.again(day, known);
   });
-  return { story: { data, ...clock }, beats: beats.at, trees, bed, town, lot, folk, year, feasts: new Set(busy.keys()), count: upTo };
+  return { story: { data, ...clock }, beats: beats.at, pace: paceOf(data), trees, bed, town, lot, folk, year, feasts: new Set(busy.keys()), count: upTo };
 }
 
 /** What the profile counts beyond the commits that can be read: private work, reviews, issues. One entry each, with no name. */

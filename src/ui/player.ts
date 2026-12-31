@@ -146,7 +146,7 @@ export class Player {
     this.after = this.time >= o.duration ? Math.min(8, this.after + dt) : 0;
     // The viewer drifts a little to either side, as if standing there. It holds still while something is inspected.
     if (!calm()) {
-      if (!this.focus && !this.pointers.size) this.idle += dt;
+      if (!this.focus && !this.pointers.size) this.idle += dt * (0.7 + 0.9 * this.art.gale);
       this.dirty = true;
     }
     const { cam, goal } = this;

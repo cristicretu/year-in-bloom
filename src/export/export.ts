@@ -137,8 +137,16 @@ export async function recordVideo(
   let shares: Share[] = [];
   const sound = loud ? new Sound(true) : null;
   const { art, canvas: shot } = studio(g, place, mode, S);
+  // The camera walks round as fast as the work went, then slows to a stop.
+  const { wind } = g.pace, walk = [0], steps = 200;
+  for (let i = 0; i < steps; i++) walk.push(walk[i] + ((0.3 + 1.7 * wind[frameAt(o, ((i + 0.5) / steps) * o.duration)]) * length) / steps);
+  const pull = 0.3 + 1.7 * wind[wind.length - 1], whole = walk[steps] + (pull * hold) / 2;
+  const turned = (s: number) => {
+    const x = Math.min(steps, (s / length) * steps), i = Math.min(steps - 1, Math.floor(x)), late = Math.min(hold, Math.max(0, s - length));
+    return (walk[i] + (walk[i + 1] - walk[i]) * (x - i) + pull * (late - late ** 2 / (2 * hold))) / whole;
+  };
   const paint = (t: number, seconds: number) => {
-    art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 0.42 + (seconds / (length + hold)) * 0.6 }, { top: 0.04, bottom: 0.21 });
+    art.aim(t, { ...homeCamera(), pitch: view.pitch, yaw: view.yaw - 0.45 + 0.66 * turned(seconds) }, { top: 0.04, bottom: 0.21 });
     art.render(t + Math.max(0, seconds - length), seconds + 8);
     ctx.shadowBlur = 0;
     ctx.drawImage(shot, 0, 0);
@@ -146,14 +154,15 @@ export async function recordVideo(
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
-    if (i !== heard) { sound?.setAir(airOf(g, place, i)); sound?.play(notesOf(g, i, (k) => art.panOf(k)), popsOf(g, heard, i, (k) => art.panOf(k)), t / o.duration, heatOf(g, i)); }
+    if (i !== heard) { sound?.setAir(airOf(g, place, i)); sound?.play(notesOf(g, i, (k) => art.panOf(k)), popsOf(g, heard, i, (k) => art.panOf(k)), t / o.duration, heatOf(g, i), g.pace.wind[i]); }
     if (seconds >= length) sound?.rest();
     heard = i;
     ctx.fillStyle = theme.ink;
-    fit(ctx, year ? `${year.login} in ${year.year}` : data.repo, M, S - M - 68, 34, 600, 620);
+    fit(ctx, year ? `${year.login} in ${year.year}` : data.repo, M, S - M - 100, 34, 600, 620);
     ctx.fillStyle = theme.soft;
-    fit(ctx, formatDate(dateAt(o, t)), M, S - M - 32, 24, 400, 620);
-    fit(ctx, unitOf(g) === "commit" ? `Commit ${about}${formatCount(f.n)} / ${digits}` : `${formatCount(f.n)} / ${digits} contributions`, M, S - M, 24, 400, 620);
+    fit(ctx, formatDate(dateAt(o, t)), M, S - M - 64, 24, 400, 620);
+    fit(ctx, unitOf(g) === "commit" ? `Commit ${about}${formatCount(f.n)} / ${digits}` : `${formatCount(f.n)} / ${digits} contributions`, M, S - M - 32, 24, 400, 620);
+    if (g.pace.month[i]) fit(ctx, `${about}${formatCount(g.pace.month[i])} in the last 30 days`, M, S - M, 24, 400, 620);
     if (langsFrame < 0 || i - langsFrame > 3 || i === data.frames.length - 1) {
       shares = count(i);
       langsFrame = i;

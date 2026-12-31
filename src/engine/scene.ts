@@ -67,7 +67,7 @@ export class Scene {
   private u: Record<string, THREE.IUniform> = {
     uTime: { value: 0 }, uSpeed: { value: 1 }, uDim: { value: 0 }, uScale: { value: 1 }, uLift: { value: 0 }, uBole: { value: 1 }, uNight: { value: 0 },
     uClock: { value: 0 }, uHaze: { value: 0 }, uSun: { value: new THREE.Vector3() }, uLit: { value: new THREE.Vector3() }, uShade: { value: new THREE.Vector3() },
-    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uGrow: { value: 1 }, uPop: { value: 0 }, uShare: { value: 1 },
+    uAir: { value: new THREE.Color() }, uPulse: { value: new THREE.Color() }, uEye: { value: new THREE.Vector3() }, uCrown: { value: new THREE.Vector3() }, uRoot: { value: new THREE.Vector3() }, uGrow: { value: 1 }, uPop: { value: 0 }, uLean: { value: 0 }, uGale: { value: 0 }, uBlow: { value: 0 }, uShare: { value: 1 },
     uShadow: { value: this.bare }, uShadowMat: { value: new THREE.Matrix4() }, uLimbs: { value: null }, uSpray: { value: spray(15, 34) }, uFlue: { value: new THREE.Vector3() },
     /** Where the sun or moon hangs. The moon is seen ahead while its light falls from the side, as a painter would cheat it. */
     uDisc: { value: new THREE.Vector3() },
@@ -243,7 +243,7 @@ export class Scene {
       for (const [l, p] of space.leaves) if (!space.flowers.has(l)) { top = Math.max(top, p.tip.y); wide = Math.max(wide, Math.hypot(p.tip.x, p.tip.z)); }
       const mine = (value: unknown) => ({ value });
       const u = {
-        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uGrow: mine(1), uPop: mine(0), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
+        ...this.u, uSpeed: mine(space.longest / 0.95), uBole: mine(space.bole), uLift: mine(0), uFoot: mine(0), uGrow: mine(1), uPop: mine(0), uLean: mine(0), uLimbs: mine(null), uCrown: mine(new THREE.Vector3()), uRoot: mine(new THREE.Vector3()),
         uBark: mine([own.bark.dark, own.bark.light, own.bark.moss].map((h) => new THREE.Color(h))), uBands: mine(own.bark.bands),
       };
       return { o, space, form, skin: body?.skin, place: own, at: u.uRoot.value as THREE.Vector3, born: grove ? o.limbs[0].start : 0, u, data: new Float32Array(0), tex: null as unknown as THREE.DataTexture, girth: (radius * 0.046) / o.girth, puff, top: top + puff, wide: wide + puff * 0.7 };
@@ -559,6 +559,9 @@ export class Scene {
     this.add(this.world, birds.g, raw(S.BIRD_VERT, S.FLAT_FRAG, this.u, { side: THREE.DoubleSide }));
     const motes = this.instanced(new THREE.PlaneGeometry(2, 2), [...Array({ pollen: 110, petals: 240, leaves: 130, snow: 620 }[place.season.drift]).keys()], { iRnd: [4, () => [roll(), roll(), roll(), roll()]] });
     this.add(this.world, motes.g, raw(S.MOTE_VERT, S.MOTE_FRAG, this.u, clear), 2, 1);
+    if (this.calm) return;
+    const strip = new THREE.PlaneGeometry(1, 2, 90, 2).translate(0.5, 0, 0), streaks = this.instanced(strip, [...Array(small ? 9 : 15).keys()], { iRnd: [4, (i) => [(i * 0.618 + roll() * 0.2) % 1, roll(), roll(), roll()]] });
+    this.add(this.world, streaks.g, raw(S.STREAK_VERT, S.STREAK_FRAG, this.u, { ...clear, side: THREE.DoubleSide }), 2, 1);
   }
   /** The small folk in the grass, and whoever passes in the distance. */
   private buildLife() {
@@ -628,8 +631,8 @@ export class Scene {
       return false;
     };
     for (const stand of this.stands) {
-      const { o, space, at } = stand, lift = at.y + this.lift(stand, t), g = this.size(stand, t);
-      for (const [leaf, p] of space.leaves) if (t > leaf.start + 0.5 && t < leaf.deathTime + 0.8 && test(p.tip.x * g + at.x, p.tip.y * g + (space.flowers.has(leaf) ? 0 : lift), p.tip.z * g + at.z, 0)) best = { of: o, leaf };
+      const { o, space, at } = stand, up = this.lift(stand, t), lift = at.y + up, g = this.size(stand, t), bend = this.lean(stand);
+      for (const [leaf, p] of space.leaves) if (t > leaf.start + 0.5 && t < leaf.deathTime + 0.8 && test(p.tip.x * g + at.x + bend * (p.tip.y * g + up) ** 2, p.tip.y * g + (space.flowers.has(leaf) ? 0 : lift), p.tip.z * g + at.z + 0.3 * bend * (p.tip.y * g + up) ** 2, 0)) best = { of: o, leaf };
     }
     if (this.keep) {
       const { k, root } = this.keep, g = this.kept(t);
@@ -705,6 +708,23 @@ export class Scene {
   private beats = new Map<number, { at: number[]; first: boolean[] }>();
   private calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  /** How strong the wind is, 0 to 1. */
+  gale = 0;
+  private blow(t: number, clock: number) {
+    const { story, pace: { wind } } = this.garden!, i = frameAt(story, t), next = Math.min(wind.length - 1, i + 1), gap = story.frameTime[next] - story.frameTime[i];
+    this.gale = this.u.uGale.value = wind[i] + (wind[next] - wind[i]) * (gap > 0 ? Math.min(1, Math.max(0, (t - story.frameTime[i]) / gap)) : 0);
+    // Its clock is added up, so that a change in strength never makes anything jump.
+    this.u.uBlow.value = this.clock < 0 ? clock : this.u.uBlow.value + Math.min(0.1, Math.max(0, clock - this.clock)) * (0.55 + 2.1 * this.gale);
+    this.clock = clock;
+  }
+  private clock = -1;
+  /** How far the wind bends one, for each unit of height squared. Animals stand their ground. */
+  private lean({ form, top, space, at }: Stand) {
+    if (form !== "tree" && form !== "balloon") return 0;
+    const sway = 0.75 + 0.25 * Math.sin((this.u.uBlow.value as number) * 0.9 + at.x), high = top + space.bole;
+    return (this.gale ** 1.3 * (form === "tree" ? 0.17 : 0.36) * sway) / high;
+  }
+
   /** How grown a creature or a balloon is. Trees do this with their limbs. */
   private size({ o, skin }: Stand, t: number) {
     return skin ? 0.5 + 0.5 * Math.sqrt(flowAt(o.limbs[0], t) / o.totalFlow) : 1;
@@ -760,6 +780,7 @@ export class Scene {
     const { o, data, born, u } = stand;
     u.uLift.value = this.lift(stand, t);
     u.uGrow.value = this.size(stand, t);
+    u.uLean.value = this.lean(stand);
     // Small things bounce, large ones only stir.
     u.uPop.value = this.pop(this.stands.indexOf(stand), t) * Math.min(1, (0.4 * this.unit) / stand.wide);
     if (stand.skin) return;
@@ -807,6 +828,7 @@ export class Scene {
     const { story, year } = this.garden;
     this.u.uTime.value = t;
     this.u.uClock.value = clock;
+    this.blow(t, clock);
     if (year) this.weather(dateAt(story, t));
     for (const stand of this.stands) this.grow(stand, t);
     this.tend(t);
