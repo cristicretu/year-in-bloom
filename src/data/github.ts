@@ -15,7 +15,10 @@
  */
 import type { Change, Dataset, Frame } from "../engine/types";
 
-export class LoadError extends Error {}
+export class LoadError extends Error {
+  /** `empty`: GitHub answered, and there was nothing. */
+  constructor(message: string, readonly empty = false) { super(message); }
+}
 /** GitHub itself failed, repeatedly, on one request. */
 class ServerError extends LoadError {}
 

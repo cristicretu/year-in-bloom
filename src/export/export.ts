@@ -1,7 +1,7 @@
-import type { Garden } from "../engine/garden";
+import { unitOf, type Garden } from "../engine/garden";
 import { dateAt, frameAt } from "../engine/organism";
 import { Sound } from "../engine/sound";
-import { voicesOf } from "../engine/voice";
+import { airOf, notesOf } from "../engine/voice";
 import { homeCamera, Scene, type Camera } from "../engine/scene";
 import type { Place } from "../engine/place";
 import { themes, type Mode, type Theme } from "../engine/theme";
@@ -97,7 +97,7 @@ export async function makePoster(g: Garden, place: Place, mode: Mode, view: Came
   ctx.fillStyle = theme.ink;
   fit(ctx, name, M - 5, bottom - 82, 116, 600, 1240);
   ctx.fillStyle = theme.soft;
-  fit(ctx, year ? year.commits.length < year.total ? `About ${plural(data.commits, "commit")}` : `${plural(data.commits, "commit")} in ${plural(last.k, "repo")}` : `${data.startsLate ? "About " : ""}${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
+  fit(ctx, year ? year.commits.length < year.total ? `About ${plural(data.commits, unitOf(g))}` : g.wood ? plural(data.commits, unitOf(g)) : `${plural(data.commits, "commit")} in ${plural(last.k, "repo")}` : `${data.startsLate ? "About " : ""}${plural(data.commits, "commit")}, ${plural(last.k, "file")}, ${formatRange(data.frames[0].t, last.t)}`, M, bottom, 34, 400, 1240);
   legend(ctx, g.count(data.frames.length - 1), theme, S - M, bottom, 34, 5);
   return canvas;
 }
@@ -146,13 +146,13 @@ export async function recordVideo(
     ctx.textBaseline = "alphabetic";
     const i = frameAt(o, t);
     const f = data.frames[i];
-    if (i !== heard) for (const v of voicesOf(o, i)) sound?.commit(...v);
+    if (i !== heard) { sound?.setAir(airOf(g, place, i)); sound?.play(notesOf(g, i, (k) => art.panOf(k)), t / o.duration); }
     heard = i;
     ctx.fillStyle = theme.ink;
     fit(ctx, year ? `${year.login} in ${year.year}` : data.repo, M, S - M - 68, 34, 600, 620);
     ctx.fillStyle = theme.soft;
     fit(ctx, formatDate(dateAt(o, t)), M, S - M - 32, 24, 400, 620);
-    fit(ctx, `Commit ${about}${formatCount(f.n)} / ${digits}`, M, S - M, 24, 400, 620);
+    fit(ctx, unitOf(g) === "commit" ? `Commit ${about}${formatCount(f.n)} / ${digits}` : `${formatCount(f.n)} / ${digits} contributions`, M, S - M, 24, 400, 620);
     if (langsFrame < 0 || i - langsFrame > 3 || i === data.frames.length - 1) {
       shares = count(i);
       langsFrame = i;

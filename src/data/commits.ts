@@ -1,4 +1,6 @@
 /** A person's year, as GitHub's commit search returns it. Free of browser code, so scripts can share it. */
+import type { Days } from "./days";
+
 export type YearCommit = [repo: number, unix: number, sha: string, subject: string];
 export interface YearData {
   login: string;
@@ -12,6 +14,8 @@ export interface YearData {
   close?: boolean;
   /** Presets only: true when newer commits exist but could not be read. */
   stale?: boolean;
+  /** Everything GitHub counts on their profile, when it could be read. */
+  days?: Days;
 }
 export interface Found {
   sha: string;

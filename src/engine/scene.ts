@@ -219,9 +219,10 @@ export class Scene {
       return { o, space, place: own, at: u.uRoot.value as THREE.Vector3, born: grove ? o.limbs[0].start : 0, u, data: new Float32Array(0), tex: null as unknown as THREE.DataTexture, girth: (radius * 0.046) / o.girth, puff, top: top + puff, wide: wide + puff * 0.7 };
     });
     const [big] = this.stands;
-    this.unit = grove ? Math.max(big.wide / 1.25, Math.sqrt(this.stands.reduce((n, d) => n + d.wide ** 2, 0)) / 1.75) : big.space.unit;
+    const own = this.stands.slice(0, this.stands.length - garden.wood);
+    this.unit = grove ? Math.max(big.wide / 1.25, Math.sqrt(own.reduce((n, d) => n + d.wide ** 2, 0)) / 1.75) : big.space.unit;
     this.u.uScale.value = this.unit;
-    if (grove) plantAll(this.stands.map((d) => ({ wide: d.wide, high: d.top + d.space.bole })), this.unit, place.ground, this.camera.aspect, place.seed).forEach((v, i) => this.stands[i].at.copy(v));
+    if (grove) plantAll(this.stands.map((d, i) => ({ wide: d.wide, high: d.top + d.space.bole, wood: i >= own.length })), this.unit, place.ground, this.camera.aspect, place.seed).forEach((v, i) => this.stands[i].at.copy(v));
     this.reach = grove ? Math.max(...this.stands.map((d) => (Math.hypot(d.at.x, d.at.z) + d.wide * 0.6) / this.unit)) * 0.8 : big.space.radius / this.unit;
     this.stands.forEach((d, i) => {
       this.buildLimbs(d);
@@ -506,6 +507,11 @@ export class Scene {
       attr.needsUpdate = true;
     }
   }
+  /** Where a tree stands across the frame, from -1 at the left to 1. */
+  panOf(tree: number) {
+    const stand = this.stands[tree];
+    return stand ? Math.max(-1, Math.min(1, stand.at.clone().project(this.camera).x)) : 0;
+  }
   setDim(v: number) { this.u.uDim.value = v; }
 
   /** Nearest grown file, or failing that directory, to a point given in 0..1 of the frame. */
@@ -543,11 +549,11 @@ export class Scene {
     }
     return best;
   }
-  /** The box around everything grown so far, eased, for the camera pull-back: x, z, top, half width. */
+  /** The box around everything grown so far, eased, for the camera pull-back: x, z, top, half width, half depth. */
   private buildSpheres() {
     const grove = !!this.garden!.year, { duration } = this.garden!.story;
     const n = 200, [big] = this.stands, reach = big.puff * (grove ? 1.1 : 1.5 + 0.5 * big.space.young);
-    const raw = new Float32Array(n * 4);
+    const raw = new Float32Array(n * 5);
     const items: { t: number; p: THREE.Vector3 }[] = [];
     for (const { o, space, at } of this.stands) {
       // One tree is framed as its trunk lengthens; a grove, by where its crowns will end up.
@@ -561,23 +567,23 @@ export class Scene {
     for (let i = 0; i < n; i++) {
       const t = (i / (n - 1)) * duration + 0.6;
       for (; k < items.length && items[k].t <= t; k++) { lo.min(items[k].p); hi.max(items[k].p); }
-      raw.set([(lo.x + hi.x) / 2, (lo.z + hi.z) / 2, hi.y + reach, Math.hypot(hi.x - lo.x, hi.z - lo.z) * (grove ? 0.5 : 0.45) + reach], i * 4);
+      raw.set([(lo.x + hi.x) / 2, (lo.z + hi.z) / 2, hi.y + reach, (grove ? (hi.x - lo.x) * 0.48 + (hi.z - lo.z) * 0.1 : Math.hypot(hi.x - lo.x, hi.z - lo.z) * 0.45) + reach, (hi.z - lo.z) / 2], i * 5);
     }
     // A sapling stands small in its frame, and the finished tree fills it.
-    const full = raw.slice(-4);
-    for (let i = 0; i < n; i++) for (const c of [2, 3]) raw[i * 4 + c] = Math.max(raw[i * 4 + c], full[c] * (grove ? 0.66 : 0.4));
+    const full = raw.slice(-5);
+    for (let i = 0; i < n; i++) for (const c of [2, 3]) raw[i * 5 + c] = Math.max(raw[i * 5 + c], full[c] * (grove ? 0.66 : 0.4));
     this.spheres = new Float32Array(raw.length);
-    for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) {
+    for (let i = 0; i < n; i++) for (let c = 0; c < 5; c++) {
       let s = 0;
-      for (let d = -9; d <= 9; d++) s += raw[Math.max(0, Math.min(n - 1, i + d)) * 4 + c];
-      this.spheres[i * 4 + c] = s / 19;
+      for (let d = -9; d <= 9; d++) s += raw[Math.max(0, Math.min(n - 1, i + d)) * 5 + c];
+      this.spheres[i * 5 + c] = s / 19;
     }
   }
   private sphereAt(t: number) {
-    const n = this.spheres.length / 4;
+    const n = this.spheres.length / 5;
     const f = Math.max(0, Math.min(1, t / this.garden!.story.duration)) * (n - 1);
     const i = Math.min(n - 2, Math.floor(f));
-    return [0, 1, 2, 3].map((c) => this.spheres[i * 4 + c] + (this.spheres[i * 4 + 4 + c] - this.spheres[i * 4 + c]) * (f - i));
+    return [0, 1, 2, 3, 4].map((c) => this.spheres[i * 5 + c] + (this.spheres[i * 5 + 5 + c] - this.spheres[i * 5 + c]) * (f - i));
   }
   /** Height of the bole: it lengthens as churn passes through it. */
   private lift({ o, space, born }: Stand, t: number) {
@@ -587,16 +593,18 @@ export class Scene {
 
   /** `inset` keeps the tree clear of text: fractions of the frame, top and bottom. */
   aim(t: number, cam: Camera, inset = { top: 0.06, bottom: 0.1 }) {
-    const [x, z, crown, wide] = this.sphereAt(t);
+    const [x, z, crown, wide, deep] = this.sphereAt(t);
+    // The viewer climbs as a wood spreads, to see over it: further in a tall frame, which has the room.
+    const pitch = cam.pitch + (this.camera.aspect > 1.25 ? 0.115 : this.camera.aspect > 0.8 ? 0.155 : 0.3) * Math.min(1, this.garden!.wood / 24) * Math.min(1, deep / this.unit / 3) ** 2;
     const s = this.unit, c = this.camera, grove = !!this.garden!.year, high = grove ? crown : crown + this.lift(this.stands[0], t);
-    if (grove) inset = { ...inset, bottom: inset.bottom + 0.045 };
+    if (grove) inset = { ...inset, bottom: inset.bottom + 0.045 + Math.min(this.camera.aspect > 1.25 ? 0.09 : 0.03, 0.65 * (pitch - cam.pitch)) };
     const room = 1 - inset.top - inset.bottom;
     const half = Math.tan((c.fov * Math.PI) / 360);
-    const tall = high / 2 / room, broad = wide / (c.aspect * (grove ? 0.88 : 0.96)), dist = (Math.max(tall, broad) * 1.04) / half / cam.zoom;
+    const tall = (high / 2 + (grove ? deep * Math.sin(Math.max(0, pitch)) * 0.9 : 0)) / room, broad = wide / (c.aspect * (grove && this.garden!.wood < 12 ? 0.88 : grove && c.aspect <= 1.25 ? 0.95 : grove ? 1 : 0.96)), dist = (Math.max(tall, broad) * 1.04) / half / cam.zoom + (grove ? 0.4 * deep : 0); // what stands nearer looks larger
     // Where the width sets the distance there is height to spare, so a grove can sit lower in its frame.
     const sink = grove ? Math.min(1, tall / broad) ** 2 : 1;
     const target = new THREE.Vector3(x, high / 2, z);
-    const dir = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
+    const dir = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(cam.yaw) * Math.cos(pitch));
     c.position.copy(target).addScaledVector(dir, dist);
     c.up.set(0, 1, 0);
     c.lookAt(target);

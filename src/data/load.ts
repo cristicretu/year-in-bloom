@@ -3,7 +3,7 @@ import type { Dataset } from "../engine/types";
 import { byCalendar, untilToday } from "./calendar";
 import type { YearData } from "./commits";
 import { catchUp, loadFromGitHub, LoadError, parseRepo } from "./github";
-import { loadYear, topUp } from "./year";
+import { loadDays, loadYear, topUp } from "./year";
 
 export const people = ["cristicretu", "BurntSushi"];
 const PEOPLE_YEAR = 2026;
@@ -41,7 +41,17 @@ export async function load(input: string, year: number, token: string, say: (s: 
   if (hit) return hit;
   let out: Loaded;
   if (person) {
-    out = { year: typeof known === "string" ? await topUp(await preset<YearData>(`people/${known}`, known, signal), token, signal) : await loadYear(person, year, token, say, signal) };
+    const counting = loadDays(person, year, signal);
+    // Someone whose work is all private still has a year.
+    const quiet = async (e: unknown): Promise<YearData> => {
+      if (e instanceof LoadError && e.empty && (await counting)?.each.some(Boolean)) return { login: person, year, total: 0, repos: [], commits: [] };
+      throw e;
+    };
+    const [data, days] = await Promise.all([
+      typeof known === "string" ? preset<YearData>(`people/${known}`, known, signal).then((d) => topUp(d, token, signal)) : loadYear(person, year, token, say, signal).catch(quiet),
+      counting,
+    ]);
+    out = { year: { ...data, days: days ?? data.days } };
   } else {
     let data: Dataset;
     if (known && typeof known !== "string") data = await catchUp(await preset<Dataset>(known.label, known.repo, signal), token, signal);

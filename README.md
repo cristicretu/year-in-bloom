@@ -12,10 +12,11 @@ Drag to turn, scroll to zoom, shift-drag to pan. Space plays, the arrow keys mov
 
 - Each repo is a tree, and each public commit a cluster of leaves on it. Boughs are months, or weeks when the work took less than three months.
 - The ten or so busiest repos are trees. Commits to the rest are flowers in the grass, in their repo's colour.
+- Most of a working year is often private. GitHub's contribution calendar counts it without saying what it was, so it grows as a green wood around the hill: one tree for every 200 contributions, planted outward in the order they were made and coloured by month. It includes reviews, issues and pull requests, since the calendar does. Beyond 64 trees each one stands for more.
 - Time runs evenly, a day at a step, and the seasons follow the calendar. They are northern ones.
 - The twelve busiest days, of at least eight commits, hang a lantern in the repo that took most of the day.
 - Colours tell repos apart. They do not stand for languages, and Shuffle deals them again.
-- A year of more than 4,200 commits is thinned evenly. The interface says how many are drawn.
+- A year of more than 6,400 contributions is thinned, small trees least. The interface says how many are drawn.
 
 In January the page opens on the year just gone.
 
@@ -42,7 +43,9 @@ Trees above 5,200 files are thinned per directory. File and language counts alwa
 
 ## Sound
 
-Everything is synthesised in the browser with Web Audio; there are no audio files. Every step of playback plays up to three piano notes, one for each directory it changed most. The directory sets the pitch, and the number of lines changed sets how hard the note is struck. Browsers block sound until the first click or key press, so it starts then. Recorded videos include it unless sound is off.
+Everything is synthesised in the browser with Web Audio; there are no audio files, and nothing loops. Each step of playback strikes up to three notes, one for each tree or directory that changed most, heard from where it stands. A commit is a small glass note, unnamed work is mostly wood, a flower is a soft tap, a new tree climbs three notes, and the busiest days ring. The melody wanders a step or two at a time in A major pentatonic and comes in phrases with rests between. Under it one quiet chord changes with each twelfth of the story. Birds sing by day, crickets at night, leaves fall in autumn, and snow quiets them all. Hovering plays the leaf under the pointer.
+
+Browsers block sound until the first click or key press, so it starts then. Recorded videos include it unless sound is off.
 
 ## Data
 
@@ -55,6 +58,8 @@ Clone fresh from GitHub first: a working copy may sit on an old branch. The scri
 When a preset opens, one request to GitHub adds whatever was committed since. If that fails, or more than 300 files changed, the preset plays as it is and the interface says where it ends. Then it is time to run the script again.
 
 A person's year comes from GitHub's commit search, with the author's own clock deciding the day. It covers public repos only, even with a token, so private names never reach a poster. Search reads default branches only, skips most forks, and misses commits made with an email GitHub can't match to the account. Strangers' copies of a repo turn up in it too, so a commit found in several repos is credited to the person's own, or else to the oldest. Without a token it answers ten times a minute, which reads up to 1,000 commits whole. In a busier year only repos of the person and their public organisations count, sampled at an even rate if there are still too many. The interface says when either happens.
+
+The contribution calendar is a page, not an API, and browsers may not read it from another site. So the site asks for it under its own address, `/calendar`: `vite.config.ts` passes that on to GitHub for `dev` and `preview`, and `vercel.json` does on Vercel. On another host, add the same rewrite. Without it, only public commits grow, except for presets, which carry their calendar with them. Private work is counted only for people who chose to show it on their profile.
 
 `scripts/extract-year.mjs` reads every commit, slowly, and writes a preset:
 

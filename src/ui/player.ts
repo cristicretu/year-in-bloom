@@ -95,6 +95,7 @@ export class Player {
   }
   /** Draws and reports once more, even when nothing moves. */
   refresh() { this.dirty = true; }
+  panOf = (tree: number) => this.art.panOf(tree);
   setMode(m: Mode) { this.art.setMode(m); this.dirty = true; }
   get view(): Camera { return { ...this.cam, yaw: this.cam.yaw + 0.22 * Math.sin(this.idle * 0.09) }; }
   setPlaying(on: boolean) {

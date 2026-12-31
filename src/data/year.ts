@@ -4,6 +4,7 @@
  * and if those still hold more, the year is cut into even spans and each gives a sample.
  */
 import { gather, yearQuery, type Found, type YearData } from "./commits";
+import { daysPath, readDays, type Days } from "./days";
 import { LoadError } from "./github";
 
 /** Requests a minute, with a little left for one more visitor behind the same address. */
@@ -49,7 +50,7 @@ export async function loadYear(login: string, year: number, token: string, say: 
     search(`${yearQuery(login, iso(a), iso(b), owners)}${sorted ? "&sort=author-date&order=asc" : ""}&per_page=100&page=${page}`, token, login, signal);
   say(`Reading ${login}'s ${year}`);
   let first = await ask(from, to, 1);
-  if (!first.total_count) throw new LoadError(`${login} has no public commits in ${year}.`);
+  if (!first.total_count) throw new LoadError(`${login} has no public commits in ${year}.`, true);
   if (first.total_count > 1000) {
     // Too many to tell originals from copies, so only repos that are surely theirs count.
     const everywhere = first;
@@ -69,6 +70,17 @@ export async function loadYear(login: string, year: number, token: string, say: 
   // Every span is thinned to the same rate, so a quiet month never looks busy.
   const rate = Math.min(...parts.filter((p) => p.total_count).map((p) => Math.min(1, p.items.length / p.total_count)));
   return { ...gather(login, year, total, parts.flatMap((p) => p.items.slice(0, Math.max(1, Math.round(p.total_count * rate))))), close };
+}
+
+/** The profile page has no open API, so the site passes it on under its own address. Without that, only commits are shown. */
+export async function loadDays(login: string, year: number, signal: AbortSignal): Promise<Days | undefined> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}calendar/${daysPath(login, year)}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]), credentials: "omit" });
+    return (res.ok && readDays(await res.text(), year)) || undefined;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return undefined;
+  }
 }
 
 /** Adds what was committed after a preset was made. If GitHub can't say, the preset ends where it ends. */

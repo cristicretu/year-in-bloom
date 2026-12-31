@@ -3,6 +3,7 @@
 // Usage: node scripts/extract-year.mjs <login> <year> <out.json>   (about 10 pages a minute without GITHUB_TOKEN)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { daysPath, readDays } from "../src/data/days.ts";
 import { gather, yearQuery } from "../src/data/commits.ts";
 
 const [login, yearText, out] = process.argv.slice(2);
@@ -40,6 +41,8 @@ const read = async (from, to) => {
 };
 await read(new Date(Date.UTC(year, 0, 1)), new Date(Math.min(Date.UTC(year, 11, 31), Date.now())));
 const data = gather(login, year, 0, found); // everything was read, so what is left after duplicates is the total
+const page = await fetch(`https://github.com/users/${daysPath(login, year)}`);
+data.days = (page.ok && readDays(await page.text(), year)) || undefined;
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(data));
-console.log(`${data.login} ${year}: ${data.commits.length} of ${total} commits in ${data.repos.length} repos`);
+console.log(`${data.login} ${year}: ${data.commits.length} of ${total} commits in ${data.repos.length} repos, ${data.days?.total ?? "unknown"} contributions`);
