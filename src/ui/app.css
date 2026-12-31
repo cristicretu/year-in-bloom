@@ -5,7 +5,16 @@
   --line: #17261a;
   --fault: #a8300f;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --top: #a9d8c5;
+  --foot: #cfe0c8;
+  /* Clear of the notch, the rounded corners and the home bar. */
+  --left: max(32px, env(safe-area-inset-left));
+  --right: max(32px, env(safe-area-inset-right));
+  --over: env(safe-area-inset-top, 0px);
+  --under: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   font: 400 14px/1.45 "Hanken Grotesk Variable", "Helvetica Neue", Arial, sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
@@ -20,10 +29,18 @@
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body, #root { height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
-main { position: fixed; inset: 0; }
-.stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+/* Safari tints its bars with whatever is fixed at each edge. These lie under the picture, in its own colours. */
+.edge { position: fixed; z-index: 0; top: 0; left: 0; right: 0; height: 24px; background-color: var(--top); }
+.edge.foot { top: auto; bottom: 0; background-color: var(--foot); }
+/* Not fixed, or Safari would look here first. A sky holds the place until the picture is drawn. */
+main { position: absolute; z-index: 1; inset: 0; background: linear-gradient(#a9d8c5, #e3eccb 34%, #bcd3cd 52%, #cfe0c8); }
+:root[data-mode="dark"] main { background: linear-gradient(#101b42, #46639b 60%, #1d3358); }
+@media (display-mode: standalone) { main { inset: 0 0 auto; height: 100vh; } }
+.stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; opacity: 0; transition: opacity 500ms ease; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stage[data-ready="true"] { opacity: 1; }
 
 button, input, nav a, .credit a, dialog a { font: inherit; color: inherit; background: none; border: 0; }
+button, select, nav a, .credit a, dialog a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
 button, nav a, .credit a, dialog a { cursor: pointer; color: var(--soft); text-decoration: none; transition: color 140ms ease, transform 140ms var(--ease); }
 button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { opacity: 0.4; cursor: default; }
@@ -34,14 +51,16 @@ button.solid { color: var(--paper); background: var(--ink); padding: 7px 14px; b
 :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
 /* Chrome floats over the canvas and only its controls catch the pointer. */
-header, footer { text-shadow: 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent), 0 0 16px color-mix(in srgb, var(--paper) 85%, transparent); position: absolute; left: 32px; right: 32px; pointer-events: none; isolation: isolate; }
-header { top: 24px; display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
-footer { bottom: 20px; opacity: 0; transition: opacity 300ms ease; }
+header, footer { text-shadow: 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent), 0 0 16px color-mix(in srgb, var(--paper) 85%, transparent); position: absolute; left: var(--left); right: var(--right); pointer-events: none; isolation: isolate; }
+header { top: calc(24px + var(--over)); display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+footer { bottom: calc(20px + var(--under)); opacity: 0; transition: opacity 300ms ease; }
 footer[data-ready="true"] { opacity: 1; }
+/* The moon can hang behind the buttons, as pale as they are. */
+:root[data-mode="dark"] header { text-shadow: 0 0 2px var(--paper), 0 0 6px var(--paper), 0 0 12px var(--paper); }
 /* Zoomed in, limbs pass beneath the text, so the paper rises behind it. */
-header::before, footer::before { content: ""; position: absolute; z-index: -1; left: -32px; right: -32px; opacity: 0; transition: opacity 200ms ease; }
-header::before { top: -24px; bottom: -70px; background: linear-gradient(var(--paper) 30%, transparent); }
-footer::before { bottom: -20px; top: -110px; background: linear-gradient(transparent, var(--paper) 78%); }
+header::before, footer::before { content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--left)); right: calc(-1 * var(--right)); opacity: 0; transition: opacity 200ms ease; }
+header::before { top: calc(-24px - var(--over)); bottom: -70px; background: linear-gradient(var(--paper) 30%, transparent); }
+footer::before { bottom: calc(-20px - var(--under)); top: -110px; background: linear-gradient(transparent, var(--paper) 78%); }
 main[data-away] :is(header, footer)::before { opacity: 0.62; }
 header button, header input, header nav a, footer button, footer input { pointer-events: auto; }
 
@@ -51,7 +70,10 @@ form:focus-within { border-color: var(--ink); }
 .repo { flex: 1; min-width: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; padding: 4px 0 6px; outline: none; text-overflow: ellipsis; }
 .repo::placeholder { color: var(--soft); font-weight: 400; }
 form button { padding: 6px 0; }
-select { font: inherit; color: var(--soft); background: none; border: 0; padding: 6px 0; cursor: pointer; pointer-events: auto; }
+/* Safari draws arrows of its own on a select. */
+select { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 6px 15px 6px 0; margin: 0; cursor: pointer; pointer-events: auto; appearance: none; -webkit-appearance: none; }
+.year { position: relative; color: var(--soft); }
+.year svg { position: absolute; right: 0; top: 50%; translate: 0 -50%; pointer-events: none; }
 select option { color: #17261a; background: #ffffff; }
 nav { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; }
 nav button, nav a { padding: 5px 0; font-size: 13px; }
@@ -68,9 +90,9 @@ nav button[aria-current] { color: var(--ink); }
 .progress { color: var(--ink); }
 
 .caption { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; margin-bottom: 14px; }
-.now { width: min(330px, 60%); }
+.now { flex: 1; min-width: 0; max-width: 330px; }
 .date { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-.commit { color: var(--soft); }
+.commit { color: var(--soft); white-space: nowrap; }
 /* Two lines are always reserved so the counter never jumps. */
 .subject { height: 2.9em; margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; animation: arrive 420ms ease both; }
 @keyframes arrive { from { opacity: 0; } }
@@ -102,7 +124,7 @@ nav button[aria-current] { color: var(--ink); }
 
 main[data-home] footer { visibility: hidden; opacity: 0; }
 .home, .credit { text-shadow: 0 0 5px color-mix(in srgb, var(--paper) 55%, transparent), 0 0 18px color-mix(in srgb, var(--paper) 90%, transparent); }
-.home { position: absolute; z-index: 1; left: 50%; top: clamp(56px, 9vh, 110px); translate: -50% 0; width: min(440px, 100% - 40px); text-align: center; animation: arrive 420ms ease both; pointer-events: none; }
+.home { position: absolute; z-index: 1; left: 50%; top: calc(clamp(56px, 9vh, 110px) + var(--over)); translate: -50% 0; width: min(440px, 100% - 40px); text-align: center; pointer-events: none; }
 .home h1 { width: max-content; max-width: calc(100vw - 32px); margin-left: 50%; translate: -50% 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; text-wrap: balance; }
 .home > p:first-of-type { margin: 12px auto 22px; max-width: 370px; font-size: 16px; text-wrap: balance; }
 .home form { align-items: center; padding: 6px 6px 6px 16px; background: var(--paper); border: 0; border-radius: 12px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent), 0 8px 28px rgb(20 50 40 / 0.16); pointer-events: auto; }
@@ -111,11 +133,26 @@ main[data-home] footer { visibility: hidden; opacity: 0; }
 .home .status { margin-top: 10px; font-size: 14px; color: var(--ink); }
 .home .status.error { color: var(--fault); }
 .home nav { justify-content: center; align-items: baseline; margin-top: 8px; font-size: 13px; }
-.home nav button { pointer-events: auto; color: var(--ink); }
-.credit { position: absolute; left: 32px; right: 32px; bottom: 20px; display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink); pointer-events: none; }
+.home nav :is(button, a) { pointer-events: auto; color: var(--ink); }
+.credit { position: absolute; left: var(--left); right: var(--right); bottom: calc(20px + var(--under)); display: flex; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--ink); pointer-events: none; }
 .credit a { pointer-events: auto; color: inherit; }
 .credit a:last-child { margin-left: auto; }
 .blank { position: absolute; inset: 0; margin: auto; height: fit-content; max-width: 340px; text-align: center; }
+
+/* A phone on its side has room for the picture or the words, not all of both. */
+@media (max-height: 480px) and (min-width: 560px) {
+  header { top: calc(12px + var(--over)); }
+  footer { bottom: calc(8px + var(--under)); }
+  .home { top: calc(18px + var(--over)); }
+  .home h1 { font-size: 32px; }
+  .home > p:first-of-type { margin: 4px auto 10px; max-width: none; font-size: 14px; }
+  .source { width: 230px; }
+  .actions { gap: 0 14px; flex-wrap: nowrap; font-size: 13px; }
+  .subject, .note, .legend li:nth-child(n + 4) { display: none; }
+  .caption { margin-bottom: 2px; }
+}
+/* Safari on a phone zooms the page into any field with smaller text than this. */
+@media (pointer: coarse) { select, .token input { font-size: 16px; } nav button, nav a, .actions button:not(.solid) { padding-block: 9px; } }
 
 dialog { margin: auto; width: min(560px, 100% - 32px, 100dvh - 170px); min-width: min(340px, 100% - 32px); padding: 14px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); }
 dialog::backdrop { background: rgb(10 24 20 / 0.45); }
@@ -130,13 +167,13 @@ aside .last { margin-top: 4px; color: var(--ink); }
 aside .last span { color: var(--soft); white-space: nowrap; }
 
 @media (max-width: 719px) {
-  header, footer { left: 20px; right: 20px; }
-  header { top: 14px; flex-direction: column; gap: 2px; }
+  :root { --left: max(20px, env(safe-area-inset-left)); --right: max(20px, env(safe-area-inset-right)); }
+  .caption { gap: 16px; }
+  header { top: calc(14px + var(--over)); flex-direction: column; gap: 2px; }
   .source { width: 100%; }
   .actions { font-size: 13px; margin-left: 0; gap: 0 16px; }
   main[data-home] .actions { margin-left: auto; }
-  .home { top: 60px; }
-  .credit { left: 20px; right: 20px; }
+  .home { top: calc(60px + var(--over)); }
   /* Smaller text makes iPhones zoom the page when the box is tapped. */
   .token input { font-size: 16px; }
   .actions button:not(.solid) { padding: 4px 0; }
@@ -147,6 +184,6 @@ aside .last span { color: var(--soft); white-space: nowrap; }
   .reset:disabled { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .subject, .home { animation: none; }
-  button, footer, form { transition: none; }
+  .subject { animation: none; }
+  button, footer, form, .stage { transition: none; }
 }

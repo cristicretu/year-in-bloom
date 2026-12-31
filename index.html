@@ -15,9 +15,39 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="2026" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="preconnect" href="https://api.github.com" crossorigin />
+    <link rel="preload" href="/presets/people/cristicretu.json" as="fetch" crossorigin data-home />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- The front page as App.tsx draws it, to read and type in while the code arrives. Sent without it, the form still works. -->
+      <main data-home="true">
+        <section class="home">
+          <h1>See your 2026 grow</h1>
+          <p>Every GitHub repo you worked on this year becomes a tree, an animal or a balloon.</p>
+          <form action="/">
+            <input class="repo" name="user" aria-label="GitHub username" placeholder="GitHub username" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" enterkeyhint="go" />
+            <button class="solid" type="submit">Grow</button>
+          </form>
+          <nav aria-label="Examples">
+            <span>Or see</span>
+            <a href="/BurntSushi">BurntSushi</a>
+            <a href="/sveltejs/svelte">sveltejs/svelte</a>
+            <a href="/cristicretu/diri">cristicretu/diri</a>
+          </nav>
+        </section>
+        <p class="credit">
+          <a href="/cristicretu">cristicretu's 2026</a>
+          <a href="https://cretu.dev">Made by Cristian Cretu</a>
+        </p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -52,6 +52,8 @@ export class Player {
 
   constructor(private canvas: HTMLCanvasElement, private on: Events) {
     this.art = new Scene(canvas);
+    // Safari colours its own bars from what is fixed to the edges of the page.
+    if ("GestureEvent" in window) this.art.onEdges = (top, bottom) => { const { style } = document.documentElement; style.setProperty("--top", top); style.setProperty("--foot", bottom); };
     this.resize = new ResizeObserver(() => this.measure());
     this.resize.observe(canvas);
     this.measure();

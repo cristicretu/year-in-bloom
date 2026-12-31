@@ -40,7 +40,7 @@ export async function load(input: string, year: number, token: string, say: (s: 
   if (hit) return hit;
   let out: Loaded;
   if (person) {
-    const counting = loadDays(person, year, signal);
+    const counting = asIs ? Promise.resolve(undefined) : loadDays(person, year, signal);
     // Someone whose work is all private still has a year.
     const quiet = async (e: unknown): Promise<YearData> => {
       if (e instanceof LoadError && e.empty && (await counting)?.each.some(Boolean)) return { login: person, year, total: 0, repos: [], commits: [] };

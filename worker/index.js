@@ -33,7 +33,9 @@ export default {
     const about = subject(path), page = await env.ASSETS.fetch(new URL("/", url));
     if (!about) return new Response(page.body, { status: 404, headers: page.headers });
     const set = (value) => ({ element: (e) => void e.setAttribute("content", value) });
+    const drop = { element: (e) => void e.remove() };
     return new HTMLRewriter()
+      .on("[data-home]", drop) // the front page, and what only it needs
       .on("title", { element: (e) => void e.setInnerContent(about.title) })
       .on('meta[property="og:title"]', set(about.title))
       .on('meta[property="og:url"]', set(url.origin + url.pathname))

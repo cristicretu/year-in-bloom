@@ -35,7 +35,8 @@ export function App() {
   const [garden, setGarden] = useState<Garden | null>(null);
   const story = garden?.story ?? null;
   const year = garden?.year ?? null;
-  const [text, setText] = useState("");
+  // What was typed before the code arrived is kept.
+  const [text, setText] = useState(() => document.querySelector<HTMLInputElement>(".home .repo")?.value ?? "");
   /** The front page: someone's year grows behind the question. */
   const [home, setHome] = useState(() => !readLink(location));
   const homeRef = useRef(home);
@@ -160,6 +161,8 @@ export function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themes[mode].paper);
   }, [mode]);
   useEffect(() => { if (player.current) player.current.speed = speed; }, [speed]);
+  const [typing] = useState(() => !!document.activeElement?.matches(".home .repo"));
+  useEffect(() => { if (typing) document.querySelector<HTMLInputElement>(".home .repo")?.focus(); }, [typing]);
   // A still page reports its position only once, which can come before the slider knows its new length.
   useEffect(() => { player.current?.refresh(); }, [garden]);
 
@@ -187,7 +190,7 @@ export function App() {
       lastSubject.current = { at: 0, frame: -1 };
       lastShares.current = 0;
       setGarden(g);
-      setText(how === "home" ? "" : name);
+      if (how !== "home") setText(name);
       setHome((homeRef.current = how === "home"));
       setHover(null);
       place.current = (got.year ? yearPlaceOf : placeOf)(seed);
@@ -209,7 +212,7 @@ export function App() {
   useEffect(() => {
     const follow = () => {
       const to = readLink(location);
-      if (!to) setHome((homeRef.current = true));
+      if (!to) { if (!homeRef.current) setText(""); setHome((homeRef.current = true)); }
       void open(to?.what ?? people[0], to?.year ?? YEAR, sessionStorage.getItem(TOKEN_KEY) ?? "", to ? "link" : "home");
     };
     follow();
@@ -299,9 +302,10 @@ export function App() {
   const shown = year ? [...garden!.trees, ...(garden!.bed ? [garden!.bed] : [])].reduce((n, o) => n + o.leaves.length, 0) : 0;
   const sampled = year && year.commits.length < year.total, everything = story?.data.commits ?? 0, unit = garden && unitOf(garden);
 
-  return (
+  return (<>
+    <i className="edge" /><i className="edge foot" />
     <main data-away={(away && !home) || undefined} data-home={home || undefined}>
-      <canvas ref={canvas} className="stage" role="img"
+      <canvas ref={canvas} className="stage" role="img" data-ready={!!story}
         aria-label={year ? `${year.login}'s ${year.year}, something growing for each repo` : story ? `${story.data.repo} grown as a tree on a hill` : "Loading"} />
 
       {home && (
@@ -310,7 +314,7 @@ export function App() {
           <p>Every GitHub repo you worked on this year becomes a tree, an animal or a balloon.</p>
           <form onSubmit={submit}>
             <input className="repo" value={text} onChange={(e) => setText(e.target.value)} aria-label="GitHub username" placeholder="GitHub username"
-              autoFocus={matchMedia("(hover: hover)").matches} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" enterKeyHint="go" />
+              name="user" autoFocus={matchMedia("(hover: hover)").matches} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" enterKeyHint="go" />
             <button className="solid" type="submit" disabled={!!step}>Grow</button>
           </form>
           <p className={error ? "status error" : "status"} role="status">{error || step}</p>
@@ -334,9 +338,12 @@ export function App() {
               aria-label="GitHub user or repo" placeholder="GitHub username or owner/repo" spellCheck={false} autoCapitalize="off"
               autoCorrect="off" autoComplete="off" enterKeyHint="go" />
             {year && (
-              <select value={year.year} disabled={!!step} aria-label="Year" onChange={(e) => void open(year.login, Number(e.target.value), token)}>
-                {Array.from({ length: 10 }, (_, i) => YEAR - i).map((y) => <option key={y}>{y}</option>)}
-              </select>
+              <span className="year">
+                <select value={year.year} disabled={!!step} aria-label="Year" onChange={(e) => void open(year.login, Number(e.target.value), token)}>
+                  {Array.from({ length: 10 }, (_, i) => YEAR - i).map((y) => <option key={y}>{y}</option>)}
+                </select>
+                <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              </span>
             )}
             <button type="submit" disabled={!!step}>Grow</button>
           </form>
@@ -432,7 +439,7 @@ export function App() {
       {tape && <ShareVideo tape={tape} close={() => setTape(null)} />}
       {hover && story && !home && <Details hover={hover} user={year?.login} frame={Math.max(0, frameRef.current)} />}
     </main>
-  );
+  </>);
 }
 
 /** Lines changed, or commits made, per step, under the scrubber. */
