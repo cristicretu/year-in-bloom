@@ -676,29 +676,28 @@ void main() {
  * The brush. Around each pixel, four overlapping quarters are averaged and the calmest one wins,
  * which lays colour down in flat dabs while keeping edges. (Kuwahara's filter.)
  */
+/** Taps of a round brush, sorted into the four quarters between the axes and the four half-axes they share. */
+const TAPS = (() => {
+  const line = (x: number, y: number, to: string) => `c = min(texture(uImage, vUv + vec2(${x}, ${y}) * uPixel).rgb, 4.0) - o0; ${to} += c; ${to}q += c * c;`;
+  const out: string[] = [];
+  for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if ((x || y) && x * x + y * y <= 12) out.push(line(x, y, x && y ? (y < 0 ? (x < 0 ? "a" : "b") : x < 0 ? "c0" : "d") : x ? (x < 0 ? "l" : "r") : y < 0 ? "u" : "n"));
+  return out.join("\n  ");
+})();
 export const BRUSH_FRAG = /* glsl */ `
 precision highp float; precision highp sampler2D;
-uniform sampler2D uImage; uniform vec2 uPixel; in vec2 vUv; out vec4 o;
+uniform sampler2D uImage; uniform highp vec2 uPixel; in highp vec2 vUv; out vec4 o;
+vec4 quarter(vec3 m, vec3 q) {
+  m /= 13.0; vec3 v = abs(q / 13.0 - m * m);
+ float k = 900.0 * (v.r + v.g + v.b);
+  k = 1.0 / (1.0 + k * k * k) + 1e-5;
+  return vec4(m * k, k);
+}
 void main() {
-  vec3 m[4]; vec3 s[4];
-  for (int i = 0; i < 4; i++) { m[i] = vec3(0.0); s[i] = vec3(0.0); }
-  float n = 0.0;
-  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
-    if (x * x + y * y > 12) continue; // a round brush
-    if (x <= 0 && y <= 0) n += 1.0;
-    vec3 c = min(texture(uImage, vUv + vec2(x, y) * uPixel).rgb, vec3(4.0)), q = c * c;
-    if (x <= 0 && y <= 0) { m[0] += c; s[0] += q; }
-    if (x >= 0 && y <= 0) { m[1] += c; s[1] += q; }
-    if (x <= 0 && y >= 0) { m[2] += c; s[2] += q; }
-    if (x >= 0 && y >= 0) { m[3] += c; s[3] += q; }
-  }
-  vec3 sum = vec3(0.0); float w = 0.0;
-  for (int i = 0; i < 4; i++) {
-    m[i] /= n; vec3 v = abs(s[i] / n - m[i] * m[i]);
-    float k = 1.0 / (1.0 + pow(900.0 * (v.r + v.g + v.b), 3.0));
-    k += 1e-5; sum += m[i] * k; w += k;
-  }
-  o = vec4(sum / w, 1.0);
+  vec3 o0 = min(texture(uImage, vUv).rgb, 4.0), c;
+  vec3 a = vec3(0), b = a, c0 = a, d = a, l = a, r = a, u = a, n = a, aq = a, bq = a, c0q = a, dq = a, lq = a, rq = a, uq = a, nq = a;
+  ${TAPS}
+  vec4 s = quarter(a + l + u, aq + lq + uq) + quarter(b + r + u, bq + rq + uq) + quarter(c0 + l + n, c0q + lq + nq) + quarter(d + r + n, dq + rq + nq);
+  o = vec4(o0 + s.rgb / s.w, 1.0);
 }`;
 export const GLOW_FRAG = /* glsl */ `
 precision highp float; precision highp sampler2D;
